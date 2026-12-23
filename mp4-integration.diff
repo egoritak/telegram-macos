@@ -1,0 +1,1052 @@
+diff --git a/tools/portable-client/Hosts/ClientApp/ClientHistory.swift b/tools/portable-client/Hosts/ClientApp/ClientHistory.swift
+index e5bd707774481ac28f385541db5b50565fe04619..cb65d64960498c9a04b3b38c6094575cd4c2bd09 100644
+--- a/tools/portable-client/Hosts/ClientApp/ClientHistory.swift
++++ b/tools/portable-client/Hosts/ClientApp/ClientHistory.swift
+@@ -12,13 +12,14 @@ struct ClientChatHeader {
+     var typing = ""
+     var writable = true
+     var attachable = false
+-    var photosBanned = false
+-    var filesBanned = false
++    var bannedAttachments = TelegramChatBannedRightsFlags()
+     var isSlow = false
+     var muted = false
+     var isClosed = false
+     var isBot = false
+     var isEmpty = false
++
++    func canAttach(offersStart: Bool) -> Bool { writable && attachable && !isClosed && !offersStart }
+ }
+ 
+ protocol ClientHistoryDelegate: AnyObject {
+@@ -141,10 +142,9 @@ final class ClientHistory {
+             self?.header.title = labels.title(peerViewMainPeer(view))
+             self?.header.status = labels.status(view)
+             self?.header.writable = peerViewMainPeer(view).map { canSendMessagesToPeer(EnginePeer($0)) } ?? false
+-            self?.header.attachable = peerId.namespace != Namespaces.Peer.SecretChat
+             self?.header.isBot = (peerViewMainPeer(view) as? TelegramUser)?.botInfo != nil
+-            self?.header.photosBanned = Self.isBanned(peerViewMainPeer(view), .banSendPhotos)
+-            self?.header.filesBanned = Self.isBanned(peerViewMainPeer(view), .banSendFiles)
++            self?.header.attachable = peerId.namespace != Namespaces.Peer.SecretChat && (self?.place.threadId == nil || topic != nil)
++            self?.header.bannedAttachments = Self.bannedAttachments(peerViewMainPeer(view))
+             self?.header.isSlow = (peerViewMainPeer(view) as? TelegramChannel)?.isRestrictedBySlowmode ?? false
+             self?.header.muted = (view.notificationSettings as? TelegramPeerNotificationSettings)?.isMuted ?? false
+             if let topic {
+@@ -224,8 +224,11 @@ final class ClientHistory {
+         advance()
+     }
+ 
+-    private static func isBanned(_ peer: Peer?, _ right: TelegramChatBannedRightsFlags) -> Bool {
+-        (peer as? TelegramChannel).map { $0.hasBannedPermission(right) != nil } ?? (peer as? TelegramGroup)?.hasBannedPermission(right) ?? false
++    static func bannedAttachments(_ peer: Peer?) -> TelegramChatBannedRightsFlags {
++        let rights: [TelegramChatBannedRightsFlags] = [.banSendPhotos, .banSendVideos, .banSendFiles]
++        return TelegramChatBannedRightsFlags(rights.filter { right in
++            (peer as? TelegramChannel).map { $0.hasBannedPermission(right) != nil } ?? (peer as? TelegramGroup)?.hasBannedPermission(right) ?? false
++        })
+     }
+ 
+     private func present() { delegate?.history(self, header: header) }
+diff --git a/tools/portable-client/Hosts/ClientApp/ClientMain.swift b/tools/portable-client/Hosts/ClientApp/ClientMain.swift
+index f7ed1bf6cb287f1e47a33a44fa31e2e21c83b0e2..da01a17a49ed64032212aa6c8fe732627a2c80d2 100644
+--- a/tools/portable-client/Hosts/ClientApp/ClientMain.swift
++++ b/tools/portable-client/Hosts/ClientApp/ClientMain.swift
+@@ -473,25 +473,25 @@ final class ClientMain {
+         if let last = ids.last, !staged.contains(last) { app.show(["attachedLast": .string(String(last))]) } else if ids.count < staged.count { app.show(["attachedLast": ""]) }
+         staged = ids
+         app.show(["attached": .list(files.map { item in
+-            ["id": .string(String(item.id)), "name": .string(item.name), "info": .string(item.ready.map { labels.bytes($0.bytes) } ?? ""), "ready": .bool(item.ready != nil), "photo": .bool(item.ready?.photo != nil)]
++            ["id": .string(String(item.id)), "name": .string(item.name), "info": .string(item.ready.map { labels.bytes($0.bytes) } ?? ""), "ready": .bool(item.ready != nil), "photo": .bool(item.ready?.preview != nil)]
+         })])
+     }
+ 
+     private func thumbnail(_ name: String, _ canvas: Canvas, _ rect: CGRect) -> Bool {
+-        guard name.hasPrefix(Self.thumbnail), let place, let made = attachments.items(place).first(where: { String($0.id) == name.dropFirst(Self.thumbnail.count) })?.ready, let size = made.photo else { return false }
++        guard name.hasPrefix(Self.thumbnail), let place, let made = attachments.items(place).first(where: { String($0.id) == name.dropFirst(Self.thumbnail.count) })?.ready, let size = made.preview else { return false }
+         let scale = max(rect.width / CGFloat(size.width), rect.height / CGFloat(size.height)), whole = CGSize(width: CGFloat(size.width) * scale, height: CGFloat(size.height) * scale)
+         let picture = CGRect(x: rect.midX - whole.width / 2, y: rect.midY - whole.height / 2, width: whole.width, height: whole.height)
+-        media.picture(attachments.file(made))?.draw(canvas, rect, picture: picture)
++        media.picture(attachments.previewFile(made))?.draw(canvas, rect, picture: picture)
+         return true
+     }
+ 
+     private static let thumbnail = "client-attached:"
+ 
+     private func attach(_ files: [URL]? = nil) {
+-        guard let place, header.writable, header.attachable, !header.isClosed, !offersStart else { return }
++        guard let place, header.canAttach(offersStart: offersStart) else { return }
+         guard drafts[place]?.edit == nil else { return notice("Chat.Edit.Attach.Error") }
+         if let files { return attachments.add(files, to: place, asPhotos: true) }
+-        let choices: [Value] = [["title": .string(labels.text("InputAttach.Popover.Photo")), "icon": "menu_shared_media", "id": "photo"], ["title": .string(labels.text("InputAttach.Popover.File")), "icon": "menu_file", "id": "file"]]
++        let choices: [Value] = [["title": .string(labels.text("InputAttach.Popover.PhotoOrVideo")), "icon": "menu_shared_media", "id": "photo"], ["title": .string(labels.text("InputAttach.Popover.File")), "icon": "menu_file", "id": "file"]]
+         app.choose(choices) { [weak self] in self?.attachments.choose(for: place, asPhotos: $0.asString == "photo") }
+     }
+ 
+@@ -513,8 +513,10 @@ final class ClientMain {
+         if files.isEmpty { return nil }
+         if header.isSlow, Attachments.exceedsSlowMode(files, forwards: drafts[place]?.forward.count ?? 0) { return labels.text("SlowMode.Multiple.Error") }
+         if caption.utf16.count > Int(limits.maxCaptionLength) { return labels.text("Premium.Limit.Locked.Caption.Info", String(limits.maxCaptionLength)).replacingOccurrences(of: "**", with: "") }
+-        if header.photosBanned, files.contains(where: { $0.photo != nil }) { return labels.text("Channel.Persmission.Denied.SendPhoto.DefaultRestrictedText") }
+-        if header.filesBanned, files.contains(where: { $0.photo == nil }) { return labels.text("Channel.Persmission.Denied.SendFile.DefaultRestrictedText") }
++        let denied = header.bannedAttachments.intersection(TelegramChatBannedRightsFlags(files.map(\.restriction)))
++        if denied.contains(.banSendPhotos) { return labels.text("Channel.Persmission.Denied.SendPhoto.DefaultRestrictedText") }
++        if denied.contains(.banSendVideos) { return labels.text("Channel.Persmission.Denied.SendVideo.DefaultRestrictedText") }
++        if denied.contains(.banSendFiles) { return labels.text("Channel.Persmission.Denied.SendFile.DefaultRestrictedText") }
+         return nil
+     }
+ 
+@@ -578,6 +580,7 @@ final class ClientMain {
+                 |> deliverOnMainQueue).start(error: { [weak self] _ in self?.failed() })
+             drafts[place]?.edit = nil
+         } else {
++            guard header.canAttach(offersStart: offersStart) || attachments.items(place).isEmpty else { return showDraft() }
+             if let obstacle = obstacle(formatted.text, place) {
+                 showDraft()
+                 return app.ask(ClientDialog(text: obstacle, single: true)) { _ in }
+diff --git a/tools/portable-client/Hosts/ClientAppTests/ClientRightsTests.swift b/tools/portable-client/Hosts/ClientAppTests/ClientRightsTests.swift
+index 21ecae6c57a088390c9fbcd2a20751fe739f2c08..c412ef9ba4d34f1b17664f6cf003935408cc1ea7 100644
+--- a/tools/portable-client/Hosts/ClientAppTests/ClientRightsTests.swift
++++ b/tools/portable-client/Hosts/ClientAppTests/ClientRightsTests.swift
+@@ -24,6 +24,26 @@ final class ClientRightsTests: XCTestCase {
+ 
+     private func actions(_ peer: Peer, _ member: ClientMember) -> [ClientMemberAction] { ClientRights(peer, account: own).actions(on: member) }
+ 
++    func testReopenedChatMustReceiveAttachmentRightsBeforeSending() {
++        var header = ClientChatHeader()
++        XCTAssertFalse(header.canAttach(offersStart: false))
++        header.attachable = true
++        header.writable = false
++        XCTAssertFalse(header.canAttach(offersStart: false))
++        header.writable = true
++        header.isClosed = true
++        XCTAssertFalse(header.canAttach(offersStart: false))
++        header.isClosed = false
++        XCTAssertFalse(header.canAttach(offersStart: true))
++        XCTAssertTrue(header.canAttach(offersStart: false))
++    }
++
++    func testVideosAndFilesHaveIndependentPermissions() {
++        XCTAssertEqual(ClientHistory.bannedAttachments(group(.member, banned: [.banSendVideos, .banSendVoice])), [.banSendVideos])
++        XCTAssertEqual(ClientHistory.bannedAttachments(channel(nil, banned: [.banSendPhotos, .banSendFiles])), [.banSendPhotos, .banSendFiles])
++        XCTAssertEqual(ClientHistory.bannedAttachments(channel(nil, owner: true, banned: [.banSendVideos])), [])
++    }
++
+     func testInABasicGroupTheRoleDecides() {
+         let admin = ClientMember(GroupParticipant.admin(id: person, invitedBy: own, invitedAt: 0, rank: nil)), guest = ClientMember(GroupParticipant.member(id: person, invitedBy: own, invitedAt: 0, rank: nil))
+         let stranger = ClientMember(GroupParticipant.member(id: person, invitedBy: other, invitedAt: 0, rank: nil)), roles: [TelegramGroupRole] = [.creator(rank: nil), .admin(TelegramChatAdminRights(rights: .all), rank: nil), .member]
+diff --git a/tools/portable-client/Hosts/ClientUploads/Attachment.swift b/tools/portable-client/Hosts/ClientUploads/Attachment.swift
+index 331eb0b07202f2b5ce19db9c0c60af2f5f6ec979..119e793899ca06189a24fc3109bcd464dc28b0aa 100644
+--- a/tools/portable-client/Hosts/ClientUploads/Attachment.swift
++++ b/tools/portable-client/Hosts/ClientUploads/Attachment.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import ImageDecodeIsolated
++import MediaPlayback
+ import PlatformServices
+ import Postbox
+ import TelegramCore
+@@ -10,6 +11,16 @@ public struct Attachment {
+     public let bytes: Int64
+     public let photo: PixelDimensions?
+ 
++    struct Video {
++        let attribute: TelegramMediaFileAttribute
++        let thumbnail: LocalFileMediaResource
++        let dimensions: PixelDimensions
++    }
++
++    var video: Video?
++    public var preview: PixelDimensions? { photo ?? video?.dimensions }
++    public var restriction: TelegramChatBannedRightsFlags { photo != nil ? .banSendPhotos : video != nil ? .banSendVideos : .banSendFiles }
++    var resources: [LocalFileMediaResource] { [resource, video?.thumbnail].compactMap { $0 } }
+     public var resource: LocalFileMediaResource { LocalFileMediaResource(fileId: id, size: bytes) }
+ 
+     public var media: Media {
+@@ -17,8 +28,10 @@ public struct Attachment {
+             let picture = TelegramMediaImageRepresentation(dimensions: photo, resource: resource, progressiveSizes: [], immediateThumbnailData: nil)
+             return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: id), representations: [picture], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+         }
+-        return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil,
+-                                 mimeType: Self.mimeType(name), size: bytes, attributes: [.FileName(fileName: name)], alternativeRepresentations: [])
++        let previews = video.map { [TelegramMediaImageRepresentation(dimensions: $0.dimensions, resource: $0.thumbnail, progressiveSizes: [], immediateThumbnailData: nil)] } ?? []
++        let attributes: [TelegramMediaFileAttribute] = [.FileName(fileName: name)] + (video.map { [$0.attribute] } ?? [])
++        return TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: resource, previewRepresentations: previews, videoThumbnails: [], immediateThumbnailData: nil,
++                                 mimeType: Self.mimeType(name), size: bytes, attributes: attributes, alternativeRepresentations: [])
+     }
+ 
+     static func mimeType(_ name: String) -> String { types[URL(fileURLWithPath: name).pathExtension.lowercased()] ?? "application/octet-stream" }
+@@ -37,11 +50,12 @@ struct AttachmentMaker {
+ 
+     let box: MediaBox
+     let photos: ImageDecodeIsolatedClient
++    let videos: () -> IsolatedService
+     let folder: URL
+ 
+     func copy(_ id: Int64) -> URL { folder.appendingPathComponent(String(id)) }
+ 
+-    func make(_ file: URL, id: Int64, asPhoto: Bool, limit: Int64) -> Result<Attachment, Attachments.Refusal> {
++    func make(_ file: URL, id: Int64, asPhoto: Bool, probe: VideoProbe?, limit: Int64) -> Result<Attachment, Attachments.Refusal> {
+         let name = file.lastPathComponent, source = file.resolvingSymlinksInPath()
+         guard let size = Self.size(source), size > 0, FileManager.default.isReadableFile(atPath: source.path) else { return .failure(.unreadable(name)) }
+         if asPhoto, Self.pictures.contains(file.pathExtension.lowercased()) {
+@@ -55,7 +69,20 @@ struct AttachmentMaker {
+             }
+         }
+         guard size <= limit else { return .failure(.tooLarge(limit)) }
+-        return stored(id, limit) { try FileManager.default.copyItem(at: source, to: $0) }.map { Attachment(id: id, name: name, bytes: $0, photo: nil) }
++        return stored(id, limit) { try FileManager.default.copyItem(at: source, to: $0) }.map { bytes in
++            var made = Attachment(id: id, name: name, bytes: bytes, photo: nil)
++            if let probe, !probe.isCancelled, let preview = probe.inspect(copy(id), size: bytes, service: videos()),
++               case let .success(count) = stored(-id, 128 << 10, { try preview.jpeg.write(to: $0) }) {
++                let size = PixelDimensions(width: preview.width, height: preview.height)
++                let attribute = TelegramMediaFileAttribute.Video(duration: preview.duration, size: size, flags: preview.streamable ? [.supportsStreaming] : [], preloadSize: nil, coverTime: nil, videoCodec: "h264")
++                made.video = Attachment.Video(attribute: attribute, thumbnail: LocalFileMediaResource(fileId: -id, size: count), dimensions: PixelDimensions(width: preview.thumbnailWidth, height: preview.thumbnailHeight))
++            }
++            return made
++        }
++    }
++
++    func discard(_ made: Attachment) {
++        for resource in made.resources { try? FileManager.default.removeItem(at: copy(resource.fileId)) }
+     }
+ 
+     private func stored(_ id: Int64, _ limit: Int64, _ write: (URL) throws -> Void) -> Result<Int64, Attachments.Refusal> {
+diff --git a/tools/portable-client/Hosts/ClientUploads/Attachments.swift b/tools/portable-client/Hosts/ClientUploads/Attachments.swift
+index a1faae5053f3db9d0336d2108ad6458c6e61ad61..1710a47aa0f0df4fec99de4615d481e1228fd696 100644
+--- a/tools/portable-client/Hosts/ClientUploads/Attachments.swift
++++ b/tools/portable-client/Hosts/ClientUploads/Attachments.swift
+@@ -1,6 +1,7 @@
+ import AlbumGeometry
+ import Foundation
+ import ImageDecodeIsolated
++import MediaPlayback
+ import PlatformServices
+ import Postbox
+ import SwiftSignalKit
+@@ -19,6 +20,7 @@ public final class Attachments {
+         public let id: Int64
+         public let name: String
+         public fileprivate(set) var ready: Attachment?
++        fileprivate let probe: VideoProbe?
+     }
+ 
+     public var changed: ((PeerAndThreadId) -> Void)?
+@@ -31,19 +33,24 @@ public final class Attachments {
+     private var panel: PlatformPanel?
+     private var isChoosing = false
+ 
+-    public init(_ box: MediaBox, photos: ImageDecodeIsolatedClient = ImageDecodeIsolatedClient(), panels: @escaping @autoclosure () -> PlatformFilePanels = Platform.current.filePanels) {
++    public init(_ box: MediaBox, photos: ImageDecodeIsolatedClient = ImageDecodeIsolatedClient(), videos: @escaping () -> IsolatedService = { Platform.current.isolatedService(.mediaPlayback) }, panels: @escaping @autoclosure () -> PlatformFilePanels = Platform.current.filePanels) {
+         let folder = URL(fileURLWithPath: box.basePath, isDirectory: true).appendingPathComponent("outgoing", isDirectory: true)
+-        maker = AttachmentMaker(box: box, photos: photos, folder: folder)
++        maker = AttachmentMaker(box: box, photos: photos, videos: videos, folder: folder)
+         self.panels = panels
+         queue.async { try? FileManager.default.removeItem(at: folder) }
+     }
+ 
++    deinit {
++        panel?.cancel()
++        for item in items.values.joined() { discard(item) }
++    }
++
+     public func items(_ place: PeerAndThreadId) -> [Item] { items[place] ?? [] }
+ 
+     public func choose(for place: PeerAndThreadId, asPhotos: Bool) {
+         guard !isChoosing else { return }
+         isChoosing = true
+-        let request = PlatformOpenPanelRequest(allowsMultipleSelection: true, allowedContentTypeIdentifiers: asPhotos ? ["public.image"] : nil)
++        let request = PlatformOpenPanelRequest(allowsMultipleSelection: true, allowedContentTypeIdentifiers: asPhotos ? ["public.image", "public.movie"] : nil)
+         panel = panels().open(request, host: .floating) { [weak self] result in
+             DispatchQueue.main.async {
+                 guard let self else { return }
+@@ -60,10 +67,19 @@ public final class Attachments {
+     public func add(_ files: [URL], to place: PeerAndThreadId, asPhotos: Bool) {
+         for file in files {
+             let id = Int64.random(in: 1 ... .max)
+-            items[place, default: []].append(Item(id: id, name: file.lastPathComponent, ready: nil))
+-            queue.async { [weak self, maker, maximumBytes] in
+-                let result = maker.make(file, id: id, asPhoto: asPhotos, limit: maximumBytes)
+-                DispatchQueue.main.async { self?.finish(id, place, result) }
++            let probe = asPhotos && file.pathExtension.lowercased() == "mp4" ? VideoProbe() : nil
++            items[place, default: []].append(Item(id: id, name: file.lastPathComponent, ready: nil, probe: probe))
++            queue.async { [weak self, maker, maximumBytes, queue] in
++                guard self != nil, probe?.isCancelled != true else { return }
++                let result = maker.make(file, id: id, asPhoto: asPhotos, probe: probe, limit: maximumBytes)
++                if probe?.isCancelled == true {
++                    if case let .success(made) = result { maker.discard(made) }
++                    return
++                }
++                DispatchQueue.main.async { [weak self, queue] in
++                    if let self { self.finish(id, place, result) }
++                    else if case let .success(made) = result { queue.async { maker.discard(made) } }
++                }
+             }
+         }
+         changed?(place)
+@@ -85,7 +101,7 @@ public final class Attachments {
+ 
+     public func remove(_ id: Int64, from place: PeerAndThreadId) {
+         guard let index = items[place]?.firstIndex(where: { $0.id == id }), let item = items[place]?.remove(at: index) else { return }
+-        item.ready.map(discard)
++        discard(item)
+         changed?(place)
+     }
+ 
+@@ -93,32 +109,40 @@ public final class Attachments {
+ 
+     public func clear(_ place: PeerAndThreadId) {
+         guard let dropped = items.removeValue(forKey: place) else { return }
+-        dropped.compactMap(\.ready).forEach(discard)
++        dropped.reversed().forEach(discard)
+         changed?(place)
+     }
+ 
+-    public func file(_ made: Attachment) -> URL { maker.copy(made.id) }
++    public func previewFile(_ made: Attachment) -> URL { maker.copy(made.video?.thumbnail.fileId ?? made.id) }
+ 
+     public func forget(_ media: [Media]) {
+-        let sent = media.compactMap { ($0 as? TelegramMediaFile)?.resource ?? ($0 as? TelegramMediaImage)?.representations.last?.resource }.filter { $0 is LocalFileMediaResource }
++        let sent = media.flatMap { item -> [TelegramMediaResource] in
++            if let file = item as? TelegramMediaFile { return [file.resource] + file.previewRepresentations.map(\.resource) }
++            return (item as? TelegramMediaImage)?.representations.map(\.resource) ?? []
++        }.filter { $0 is LocalFileMediaResource }
+         if !sent.isEmpty { let _ = maker.box.removeCachedResources(sent.map(\.id), force: true).start() }
+     }
+ 
++    private func discard(_ item: Item) {
++        item.probe?.cancel()
++        item.ready.map(discard)
++    }
++
+     private func discard(_ made: Attachment) {
+-        queue.async { [maker] in try? FileManager.default.removeItem(at: maker.copy(made.id)) }
++        queue.async { [maker] in maker.discard(made) }
+     }
+ 
+     public func take(_ place: PeerAndThreadId) -> [Attachment]? {
+         let held = items(place), ready = held.compactMap(\.ready)
+         guard ready.count == held.count else { return nil }
+-        for made in ready { maker.box.moveResourceData(made.resource.id, fromTempPath: maker.copy(made.id).path) }
++        for resource in ready.flatMap(\.resources) { maker.box.moveResourceData(resource.id, fromTempPath: maker.copy(resource.fileId).path) }
+         items[place] = nil
+         changed?(place)
+         return ready
+     }
+ 
+     private static func batches(_ attachments: [Attachment]) -> [Range<Int>] {
+-        ChatAlbumGrid.batches(attachments) { $0.photo != nil && $1.photo != nil }
++        ChatAlbumGrid.batches(attachments) { $0.preview != nil && $1.preview != nil }
+     }
+ 
+     public static func exceedsSlowMode(_ attachments: [Attachment], forwards: Int) -> Bool { batches(attachments).count + forwards > 1 }
+diff --git a/tools/portable-client/Hosts/ClientUploadsTests/AttachmentsTests.swift b/tools/portable-client/Hosts/ClientUploadsTests/AttachmentsTests.swift
+index 362ac833aef3cbb5b8c99f17adb7b9f69e4c1da4..cb8bcdad9c1573f444698c46dd8c929ad0dc7107 100644
+--- a/tools/portable-client/Hosts/ClientUploadsTests/AttachmentsTests.swift
++++ b/tools/portable-client/Hosts/ClientUploadsTests/AttachmentsTests.swift
+@@ -1,6 +1,7 @@
+ import ClientUploads
+ import Foundation
+ import ImageDecodeIsolated
++import MediaPlayback
+ import PlatformServices
+ import Postbox
+ import SwiftSignalKit
+@@ -30,9 +31,9 @@ final class AttachmentsTests: XCTestCase {
+         try? FileManager.default.removeItem(at: root)
+     }
+ 
+-    private func make() -> Attachments {
+-        let service = Platform.headless(isolatedHelpers: helpers).isolatedService(.imageDecode)
+-        let made = Attachments(box, photos: ImageDecodeIsolatedClient(service: { service }), panels: self.panels)
++    private func make(videos: (() -> IsolatedService)? = nil) -> Attachments {
++        let platform = Platform.headless(isolatedHelpers: helpers)
++        let made = Attachments(box, photos: ImageDecodeIsolatedClient(service: { platform.isolatedService(.imageDecode) }), videos: videos ?? { platform.isolatedService(.mediaPlayback) }, panels: self.panels)
+         made.refused = { [weak self] reason, place in
+             self?.refusals.append(reason)
+             self?.refusedChats.insert(place)
+@@ -74,6 +75,100 @@ final class AttachmentsTests: XCTestCase {
+         XCTAssertEqual(refusals, [])
+     }
+ 
++    private func words(_ values: [Int64]) -> Data {
++        Data(values.flatMap { value in (0 ..< 8).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } })
++    }
++
++    private func videoReply(_ fields: [Int64] = [0, 1080, 1920, 2_750_000, 1, 180, 320]) -> Data { words(fields) + jpeg }
++
++    func testTransportRefusesMalformedVideoProbesAndReplies() throws {
++        let probe = words([7, 1, 16])
++        func send(_ request: Data, _ reply: Data) throws -> Data {
++            let backend = HeadlessIsolatedHelpers()
++            backend.handle(IsolatedHelper.mediaPlayback.name) { _, answer in answer(.unchecked(reply)) }
++            let service = Platform.headless(isolatedHelpers: backend).isolatedService(.mediaPlayback)
++            return try service.submitAndWait(.mediaPlayback, payload: request, timeout: 2)
++        }
++        for invalid in [words([7, 1]), words([7, 1, 0]), words([7, 1, 4 << 30 + 1]), probe + Data([1])] {
++            XCTAssertThrowsError(try send(invalid, videoReply())) { XCTAssertEqual($0 as? IsolatedServiceError, .invalidRequest) }
++        }
++        for invalid in [words([0]) + Data([1]), words([1, 8, 9]), videoReply([0, 0, 1, 1, 1, 1, 1]), videoReply([0, 1, 1, 0, 1, 1, 1]),
++                        videoReply([0, 1, 1, 1, 2, 1, 1]), videoReply() + Data(repeating: 0, count: 128 << 10)] {
++            XCTAssertThrowsError(try send(probe, invalid)) { XCTAssertEqual($0 as? IsolatedServiceError, .invalidReply) }
++        }
++        for valid in [words([1, 8, 8]), videoReply()] { XCTAssertEqual(try send(probe, valid), valid) }
++        XCTAssertEqual(try send(words([6, 1]), words([0])), words([0]))
++    }
++
++    private func acceptVideos() {
++        helpers.handle(IsolatedHelper.mediaPlayback.name) { [reply = videoReply()] request, answer in
++            answer(.reply(request.payload.first == 7 ? reply : Data(repeating: 0, count: 8)))
++        }
++    }
++
++    func testPreparedVideosKeepTheOriginalAndCacheASeparateThumbnail() throws {
++        acceptVideos()
++        let movie = try file("Walk.MP4", "movie")
++        attachments.add([movie], to: chat, asPhotos: true)
++        settled(1)
++        try FileManager.default.removeItem(at: movie)
++        let ready = try XCTUnwrap(attachments.items(chat).first?.ready)
++        XCTAssertEqual(try Data(contentsOf: attachments.previewFile(ready)), jpeg)
++        let taken = try XCTUnwrap(attachments.take(chat)?.first)
++        let video = try XCTUnwrap(taken.media as? TelegramMediaFile)
++        XCTAssertEqual(taken.restriction, .banSendVideos)
++        XCTAssertTrue(video.isVideo)
++        XCTAssertEqual(video.mimeType, "video/mp4")
++        XCTAssertEqual(video.dimensions, PixelDimensions(width: 1080, height: 1920))
++        XCTAssertTrue(video.attributes.contains(.Video(duration: 2.75, size: PixelDimensions(width: 1080, height: 1920), flags: [.supportsStreaming], preloadSize: nil, coverTime: nil, videoCodec: "h264")))
++        let poster = try XCTUnwrap(video.previewRepresentations.first)
++        XCTAssertEqual(poster.dimensions, PixelDimensions(width: 180, height: 320))
++        XCTAssertNotEqual(poster.resource.id, video.resource.id)
++        wait("the original and preview move") { stored(taken) == Data("movie".utf8) && box.completedResourcePath(poster.resource) != nil }
++        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(box.completedResourcePath(poster.resource)))), jpeg)
++        attachments.forget([video])
++        wait("both copies are gone") { stored(taken) == nil && box.completedResourcePath(poster.resource) == nil }
++    }
++
++    func testExplicitFilesAndRejectedVideosStayDocuments() throws {
++        let movie = try file("Walk.mp4", "original")
++        acceptVideos()
++        attachments.add([movie], to: chat, asPhotos: false)
++        settled(1)
++        let document = try XCTUnwrap(attachments.take(chat)?.first)
++        XCTAssertEqual(document.restriction, .banSendFiles)
++        XCTAssertEqual(helpers.launchCount(of: IsolatedHelper.mediaPlayback.name), 0)
++        wait("the original moves") { stored(document) == Data("original".utf8) }
++        let invalid = videoReply([0, 1080, 1920, 2_750_000, 1, 180, 321])
++        helpers.handle(IsolatedHelper.mediaPlayback.name) { _, answer in answer(.reply(invalid)) }
++        attachments.add([movie], to: chat, asPhotos: true)
++        settled(1)
++        let rejected = try XCTUnwrap(attachments.items(chat).first?.ready)
++        XCTAssertEqual(rejected.restriction, .banSendFiles)
++        XCTAssertNil(rejected.preview)
++        XCTAssertEqual(waiting.count, 1)
++    }
++
++    func testRemovingAVideoCancelsInspectionAndLeavesNoCopies() throws {
++        helpers.handle(IsolatedHelper.mediaPlayback.name) { request, answer in
++            if request.payload.first == 6 { answer(.reply(Data(repeating: 0, count: 8))) }
++        }
++        let service = Platform.headless(isolatedHelpers: helpers).isolatedService(.mediaPlayback)
++        var copies: [Int] = []
++        attachments = make(videos: { [unowned self] in
++            copies.append(self.waiting.count)
++            return service
++        })
++        attachments.add(Array(repeating: try file("Walk.mp4", "movie"), count: 8), to: chat, asPhotos: true)
++        wait("inspection starts") { helpers.receivedPayloads(of: IsolatedHelper.mediaPlayback.name).first?.first == 7 }
++        attachments.clear(chat)
++        attachments.add([try file("next.txt", "1")], to: chat, asPhotos: false)
++        settled(1)
++        XCTAssertEqual(copies, [1])
++        wait("only the next attachment remains") { waiting == attachments.items(chat).map { String($0.id) } }
++        XCTAssertEqual(refusals, [])
++    }
++
+     func testAPictureSentAsAFileKeepsItsBytes() throws {
+         attachments.add([try file("scan.png", "picture as is")], to: chat, asPhotos: false)
+         settled(1)
+@@ -194,7 +289,7 @@ final class AttachmentsTests: XCTestCase {
+         attachments.choose(for: chat, asPhotos: true)
+         attachments.choose(for: other, asPhotos: false)
+         XCTAssertEqual(panels.requests.count, 1)
+-        XCTAssertEqual(panels.requests[0].allowedContentTypeIdentifiers, ["public.image"])
++        XCTAssertEqual(panels.requests[0].allowedContentTypeIdentifiers, ["public.image", "public.movie"])
+         XCTAssertTrue(panels.requests[0].allowsMultipleSelection)
+         panels.finish(.chosen([try file("a.txt", "a"), try file("b.txt", "b")]))
+         settled(2)
+@@ -238,10 +333,11 @@ final class AttachmentsTests: XCTestCase {
+     }
+ 
+     func testAlbumsKeepTheirOrderReplyAndCaptionAcrossAFile() throws {
+-        let photo = try file("lake.jpg", "picture")
+-        attachments.add([photo, photo], to: chat, asPhotos: true)
+-        attachments.add([photo], to: chat, asPhotos: false)
+-        attachments.add([photo, photo], to: chat, asPhotos: true)
++        acceptVideos()
++        let photo = try file("lake.jpg", "picture"), video = try file("movie.mp4", "movie")
++        attachments.add([photo, video], to: chat, asPhotos: true)
++        attachments.add([video], to: chat, asPhotos: false)
++        attachments.add([video, photo], to: chat, asPhotos: true)
+         settled(5)
+         let files = try XCTUnwrap(attachments.take(chat)), reply = MessageId(peerId: Self.peer, namespace: Namespaces.Message.Cloud, id: 12)
+         XCTAssertTrue(Attachments.exceedsSlowMode(files, forwards: 0))
+@@ -264,7 +360,8 @@ final class AttachmentsTests: XCTestCase {
+     }
+ 
+     func testSlowModeCountsAnAlbumOnceAndKeepsForwardsSeparate() throws {
+-        attachments.add(Array(repeating: try file("lake.jpg", "picture"), count: 11), to: chat, asPhotos: true)
++        acceptVideos()
++        attachments.add([try file("movie.mp4", "movie")] + Array(repeating: try file("lake.jpg", "picture"), count: 10), to: chat, asPhotos: true)
+         settled(11)
+         let files = try XCTUnwrap(attachments.take(chat)), album = Array(files.prefix(10))
+         XCTAssertFalse(Attachments.exceedsSlowMode(album, forwards: 0))
+diff --git a/tools/portable-client/Hosts/MediaPlayback/PlaybackMessages.swift b/tools/portable-client/Hosts/MediaPlayback/PlaybackMessages.swift
+index 5f0a4262398668edfef19ebf53299e97db627383..2023d70b43254e47cf9ee0ee2202d1dae53b51d4 100644
+--- a/tools/portable-client/Hosts/MediaPlayback/PlaybackMessages.swift
++++ b/tools/portable-client/Hosts/MediaPlayback/PlaybackMessages.swift
+@@ -31,7 +31,7 @@ public struct PlaybackSound {
+ 
+ struct PlaybackRequest {
+     enum Command: Int64 {
+-        case open = 1, provide, info, frames, sound, close
++        case open = 1, provide, info, frames, sound, close, probe
+     }
+ 
+     static let maximumBytes = 2 << 20
+@@ -52,9 +52,17 @@ struct PlaybackRequest {
+ 
+     private static func bytes(_ value: UInt64, _ count: Int) -> [UInt8] { (0 ..< count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } }
+ 
+-    static func isValid(_ body: Data) -> Bool {
+-        var reader = PlaybackReader(body)
+-        return reader.word().flatMap(Command.init(rawValue:)) != nil && reader.word() != nil
++    static func isValid(_ body: Data, reply: Data? = nil) -> Bool {
++        var reader = PlaybackReader(body.prefix(headerBytes + 8))
++        guard let command = reader.word().flatMap(Command.init(rawValue:)), let id = reader.word() else { return false }
++        guard command == .probe else { return reply.map { PlaybackReply($0) != nil } ?? true }
++        guard id > 0, body.count == headerBytes + 8, let size = reader.word(), VideoProbe.fileSizes.contains(size) else { return false }
++        guard let reply else { return true }
++        guard reply.count <= VideoPreview.maximumReplyBytes, let result = PlaybackReply(reply) else { return false }
++        switch result {
++        case let .missing(range): return range.upperBound <= size
++        case let .done(preview): return VideoPreview(preview) != nil
++        }
+     }
+ }
+ 
+@@ -137,7 +145,7 @@ public extension IsolatedOperationID {
+ 
+ public extension IsolatedOperation {
+     static let mediaPlayback = IsolatedOperation(id: .mediaPlayback, maximumRequestBytes: PlaybackRequest.maximumBytes + 64, maximumReplyBytes: PlaybackReply.maximumBytes, timeLimit: 10,
+-                                                 validateRequest: { PlaybackRequest.isValid($0) }, validateReply: { reply, _ in PlaybackReply(reply) != nil })
++                                                 validateRequest: { PlaybackRequest.isValid($0) }, validateReply: { PlaybackRequest.isValid($1, reply: $0) })
+ }
+ 
+ public extension IsolatedHelper {
+diff --git a/tools/portable-client/Hosts/MediaPlayback/VideoProbe.swift b/tools/portable-client/Hosts/MediaPlayback/VideoProbe.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb0f50f4bf7082c219be78318ca8c1e135e52a2d
+--- /dev/null
++++ b/tools/portable-client/Hosts/MediaPlayback/VideoProbe.swift
+@@ -0,0 +1,89 @@
++import Foundation
++import PlatformServices
++
++public struct VideoPreview {
++    private static let maximumJPEGBytes = 128 << 10
++    static let maximumReplyBytes = 56 + maximumJPEGBytes
++
++    public let width: Int32
++    public let height: Int32
++    public let duration: Double
++    public let streamable: Bool
++    public let thumbnailWidth: Int32
++    public let thumbnailHeight: Int32
++    public let jpeg: Data
++
++    init?(_ reader: PlaybackReader) {
++        var reader = reader
++        guard let words = reader.words(6), (1 ... 4096).contains(words[0]), (1 ... 4096).contains(words[1]),
++              (1 ... 604_800_000_000).contains(words[2]), words[3] <= 1, reader.rest.count <= Self.maximumJPEGBytes,
++              reader.rest.starts(with: [0xff, 0xd8, 0xff]), reader.rest.suffix(2).elementsEqual([0xff, 0xd9]) else { return nil }
++        let edge = max(320, words[0], words[1])
++        guard words[4] == max(1, words[0] * 320 / edge), words[5] == max(1, words[1] * 320 / edge) else { return nil }
++        (width, height, duration, streamable) = (Int32(words[0]), Int32(words[1]), Double(words[2]) / 1_000_000, words[3] == 1)
++        (thumbnailWidth, thumbnailHeight, jpeg) = (Int32(words[4]), Int32(words[5]), Data(reader.rest))
++    }
++}
++
++public final class VideoProbe {
++    static let fileSizes: ClosedRange<Int64> = 1 ... 4 << 30
++
++    private let lock = NSLock()
++    private var pending: IsolatedRequestHandle?
++    private var cancelled = false
++
++    public init() {}
++
++    public var isCancelled: Bool { lock.withLock { cancelled } }
++
++    public func cancel() {
++        let request = lock.withLock {
++            cancelled = true
++            return pending
++        }
++        request?.cancel()
++    }
++
++    public func inspect(_ url: URL, size: Int64, service: IsolatedService) -> VideoPreview? {
++        guard Self.fileSizes.contains(size), let file = try? FileHandle(forReadingFrom: url) else { return nil }
++        let id = Int64.random(in: 1 ... .max), deadline = ProcessInfo.processInfo.systemUptime + 10
++        var submitted = false
++        defer {
++            try? file.close()
++            if submitted { service.submit(.mediaPlayback, payload: PlaybackRequest(.close, id).body, timeout: 10) { _ in } }
++        }
++        func ask(_ request: PlaybackRequest) -> PlaybackReply? {
++            let remaining = deadline - ProcessInfo.processInfo.systemUptime
++            guard remaining > 0 else { return nil }
++            let done = DispatchSemaphore(value: 0)
++            var reply: Data?
++            let started = lock.withLock {
++                guard !cancelled else { return false }
++                pending = service.submit(.mediaPlayback, payload: request.body, timeout: remaining) {
++                    reply = try? $0.get()
++                    done.signal()
++                }
++                return true
++            }
++            guard started else { return nil }
++            submitted = true
++            done.wait()
++            guard lock.withLock({ pending = nil; return !cancelled }), let reply, reply.count <= VideoPreview.maximumReplyBytes else { return nil }
++            return PlaybackReply(reply)
++        }
++        let probe = PlaybackRequest(.probe, id, [size])
++        var budget = 24 << 20
++        for _ in 0 ..< 20 {
++            switch ask(probe) {
++            case let .done(reader): return VideoPreview(reader)
++            case let .missing(range):
++                guard range.upperBound <= size, range.count <= budget, (try? file.seek(toOffset: UInt64(range.lowerBound))) != nil,
++                      let bytes = try? file.read(upToCount: range.count), bytes.count == range.count,
++                      case let .done(ack) = ask(PlaybackRequest(.provide, id, [range.lowerBound], bytes: bytes)), ack.rest.isEmpty else { return nil }
++                budget -= range.count
++            case nil: return nil
++            }
++        }
++        return nil
++    }
++}
+diff --git a/tools/portable-client/Package.swift b/tools/portable-client/Package.swift
+index 0d7072d03e232ad5019cba3947707a1c208a37b4..a26abdb0d2bb5311d9bc83b206b00ab97934416c 100644
+--- a/tools/portable-client/Package.swift
++++ b/tools/portable-client/Package.swift
+@@ -245,8 +245,8 @@ let package = Package(
+         module("AlbumGeometry"),
+         module("ClientDownloads", ["PlatformServices", "Postbox", "SwiftSignalKit"]),
+         .testTarget(name: "ClientDownloadsTests", dependencies: ["ClientDownloads", "PlatformServices", "Postbox", "SwiftSignalKit"], path: "Sources/ClientDownloadsTests", swiftSettings: portable),
+-        module("ClientUploads", ["AlbumGeometry", "ImageDecodeIsolated", "PlatformServices", "Postbox", "SwiftSignalKit", "TelegramCore"]),
+-        .testTarget(name: "ClientUploadsTests", dependencies: ["ClientUploads", "ImageDecodeIsolated", "PlatformServices", "Postbox", "SwiftSignalKit", "TelegramCore"], path: "Sources/ClientUploadsTests", swiftSettings: portable),
++        module("ClientUploads", ["AlbumGeometry", "ImageDecodeIsolated", "MediaPlayback", "PlatformServices", "Postbox", "SwiftSignalKit", "TelegramCore"]),
++        .testTarget(name: "ClientUploadsTests", dependencies: ["ClientUploads", "ImageDecodeIsolated", "MediaPlayback", "PlatformServices", "Postbox", "SwiftSignalKit", "TelegramCore"], path: "Sources/ClientUploadsTests", swiftSettings: portable),
+         .executableTarget(
+             name: "ClientApp",
+             dependencies: [
+diff --git a/tools/portable-client/README.md b/tools/portable-client/README.md
+index 22d4a188bd30bfa8dda26d75679e97db1e8cf641..2b57465579f45217bd7f7f89b2c6920d0196c996 100644
+--- a/tools/portable-client/README.md
++++ b/tools/portable-client/README.md
+@@ -119,7 +119,7 @@ A real window drains only the main dispatch queue, not the run loop, so use `Cli
+ | `Hosts/ClientSession` | Account manager, storage key and sign-in |
+ | `Hosts/ClientApp` | The window: hosts the Loom documents, binds their library functions to the engine, runs search, settings and the message and chat menus from their own documents and draws nothing itself except the QR code and media |
+ | `Hosts/ClientDownloads` | Received files: safe file names, download states over `MediaBox`, copies in the download folder, Save As and Show Folder through `Platform.current` |
+-| `Hosts/ClientUploads` | Files to send: the picker through `Platform.current`, private copies, photos re-encoded in the image helper, messages and upload states |
++| `Hosts/ClientUploads` | Files to send: the picker through `Platform.current`, private copies, photos re-encoded in the image helper, MP4 videos inspected by the playback helper, messages and upload states |
+ | `Loom/client.window.loom` | The window's own layout: chat list and its folder tabs, chat, composer, pages, dialogs and menus |
+ | `Loom/client.general.loom` | The icon of a forum's General topic. The other topics use `theme.topic-icon.loom` or their custom emoji |
+ | `Loom/families/window.loom` | Prelude components this client draws differently from the Mac app: check marks, the chips of a peer picker, and rows and buttons that highlight under the pointer. Families load by name and the last one wins, so this name must sort after the shared families |
+@@ -157,7 +157,7 @@ Tests of the scripts: `python3 -B -m unittest discover -s tools/portable-client
+ - At most 16 animations are open at once, each closes a second after it leaves the screen, and decoded pictures stay under 96 MB. A video sticker shows its thumbnail when it is damaged or over 4 MB, 512 pixels per edge, 900 frames or 128 frames of 512 by 512 in total pixels. Single-colour custom emoji keep the file's colour. Videos play inside the chat: the gallery and the player bar are not connected. Without a sound device playback follows the clock.
+ - Message rows are laid out in `ClientBubble.swift` for the shared row painter: text with entities, replies, forwards, quotes, code, service messages, photos, videos, stickers, voice, music and files. Calls show as the app's call card (`chat.call.presentation.loom`), but none can be placed yet. Other media shows as a label. This file goes away when `ChatDrawnRows` builds without AppKit.
+ - A click on a received file downloads it, a second click stops it, and the finished file is copied to the download folder. On Windows every saved file is marked as downloaded, so Windows warns before it runs. Save As in the message menu works for every photo and file that isn't copy protected. Windows has no file panels yet, their native half came to Loom after `LOOM_COMMIT`, so Save As uses the download folder there. File rows have no thumbnails and files are never opened from the chat.
+-- Photos and files are attached with the paper clip or by dropping them on the chat, wait above the text field and are sent in order, the first one with the text as its caption. The paper clip needs file panels too; without them it says to drop the files. JPEG, PNG and still WebP pictures go as photos of at most 1280 pixels per edge without their metadata, unless they are picked as files. When such a picture is too large or damaged for that, the client asks before it attaches the original as a file. Everything else, videos included, goes as a file. A click on the progress ring cancels the upload. Albums, pasting pictures, secret chats and replacing the media of a sent message are not connected.
++- Photos, videos and files are attached with the paper clip or by dropping them on the chat, wait above the text field and are sent in order, the first one with the text as its caption. The paper clip needs file panels too; without them it says to drop the files. JPEG, PNG and still WebP pictures go as photos of at most 1280 pixels per edge without their metadata, unless they are picked as files. When such a picture is too large or damaged for that, the client asks before it attaches the original as a file. When dropped or picked as media, compatible H.264 MP4 videos with optional mono or stereo AAC-LC audio go as videos. The playback helper checks the container, track metadata and first frame and produces a JPEG thumbnail. The client sends the original MP4 unchanged, including its metadata. It marks a video streamable only when the movie index precedes the media data. Other formats, videos the helper cannot verify and anything picked as a file go as documents. Consecutive photos and videos form albums of up to ten. A click on the progress ring cancels the upload. Video conversion, pasting pictures, secret chats and replacing the media of a sent message are not connected.
+ - Folder tabs count unread chats. Archived Chats and the topics of a forum open in place of the chat list, each list keeps its position, and every topic has its own messages, draft, attached files, read mark and typing. Topics can be pinned, muted, closed and deleted. Folders are created, edited, reordered and deleted in Settings and from the menu of a tab; they are shared by invite links, added from such a link and left with their chats. The folder bar on the left and sending an invite link to a chat are not connected. Creating and editing topics is missing, and a forum that shows its topics as tabs or as one chat opens as one chat.
+ - Contacts opens beside Settings, lists people as the Mac app does, last seen first, and adds one by phone number. The text field there has no formatting, so a contact's note is plain text.
+ - Search finds chats, people and messages, and has tabs for photos, videos, links, music, voice messages, GIFs and files. The server can't look for a sender in all chats at once, so a sender is a member of a chosen group. The tabs for downloads, channels, apps, posts and hashtags are not connected.
+diff --git a/tools/portable-client/playback/Cargo.lock b/tools/portable-client/playback/Cargo.lock
+index 9e4c8611e870d2a9d4d69d7227b3c1cfea629843..be76fa03bdf004747c6e3dea88184a6d454fbb09 100644
+--- a/tools/portable-client/playback/Cargo.lock
++++ b/tools/portable-client/playback/Cargo.lock
+@@ -207,6 +207,8 @@ dependencies = [
+  "gif",
+  "moxcms",
+  "num-traits",
++ "zune-core",
++ "zune-jpeg",
+ ]
+ 
+ [[package]]
+@@ -1065,3 +1067,18 @@ name = "zmij"
+ version = "1.0.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
++
++[[package]]
++name = "zune-core"
++version = "0.5.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
++
++[[package]]
++name = "zune-jpeg"
++version = "0.5.17"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
++dependencies = [
++ "zune-core",
++]
+diff --git a/tools/portable-client/playback/Cargo.toml b/tools/portable-client/playback/Cargo.toml
+index 544ea07d307a9a8a80515a9d55ca00e9439d7a87..eea7b1e6d3433b94e320371ac8a990efcf1c0f98 100644
+--- a/tools/portable-client/playback/Cargo.toml
++++ b/tools/portable-client/playback/Cargo.toml
+@@ -12,7 +12,7 @@ crate-type = ["staticlib", "rlib"]
+ [dependencies]
+ client-vp9 = { path = "vp9" }
+ flate2 = "1"
+-image = { version = "0.25", default-features = false, features = ["gif"] }
++image = { version = "0.25", default-features = false, features = ["gif", "jpeg"] }
+ openh264 = "0.9"
+ opus-decoder = "0.1"
+ re_mp4 = "0.6"
+diff --git a/tools/portable-client/playback/src/lib.rs b/tools/portable-client/playback/src/lib.rs
+index 231fde8b6d9b44ffc9a478e9dc6dd5139323bebb..257053aacdffe122960be828ac6b6d25e33d3df8 100644
+--- a/tools/portable-client/playback/src/lib.rs
++++ b/tools/portable-client/playback/src/lib.rs
+@@ -3,6 +3,7 @@
+ mod audio;
+ mod pictures;
+ mod store;
++mod upload;
+ mod video;
+ mod webm;
+ 
+@@ -224,6 +225,21 @@ impl Registry {
+     fn answer(&mut self, request: &[u8]) -> Option<Reply> {
+         let mut input = Input(request);
+         let (command, id) = (input.u64()?, input.u64()?);
++        if command == 7 {
++            let size = input.u64()?;
++            if !input.0.is_empty() || !(1..=4 << 30).contains(&size) {
++                return None;
++            }
++            if !self.players.contains_key(&id) && self.players.len() >= MAX_PLAYERS {
++                return None;
++            }
++            let player = self.players.entry(id).or_insert_with(|| Player { store: Store::new(size), edge: 320, fps: 1, opened: None });
++            if player.store.size() != size || player.opened.is_some() {
++                return None;
++            }
++            let reply = upload::inspect(&player.store);
++            return player.store.missing().map(Reply::Missing).or_else(|| reply.map(Reply::Done));
++        }
+         if command == 1 {
+             let (size, edge, fps) = (input.u64()?, input.u32()?, input.u32()?);
+             if size == 0 || !(1..=MAX_EDGE).contains(&edge) || !(1..=60).contains(&fps) || self.players.len() >= MAX_PLAYERS {
+diff --git a/tools/portable-client/playback/src/upload.rs b/tools/portable-client/playback/src/upload.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8c37be044659d4278257f0f43eaa374c904363c
+--- /dev/null
++++ b/tools/portable-client/playback/src/upload.rs
+@@ -0,0 +1,120 @@
++use crate::{put, start_reply, store::{Reader, Store}, video::Video};
++use image::{DynamicImage, RgbaImage, codecs::jpeg::JpegEncoder};
++use re_mp4::{Mp4, StsdBoxContent};
++use std::ops::Range;
++
++fn layout(store: &Store) -> Option<(Range<u64>, bool)> {
++    let (mut offset, mut moov, mut data) = (0, None, None);
++    for _ in 0..64 {
++        let header = store.range(offset, 8)?;
++        let size = u64::from(u32::from_be_bytes(header[..4].try_into().ok()?));
++        let end = offset.checked_add(size)?;
++        if size < 8 || end > store.size() {
++            return None;
++        }
++        match &header[4..] {
++            b"ftyp" if offset == 0 && size <= 4096 => {}
++            b"moov" if offset > 0 && moov.is_none() && size <= 8 << 20 => moov = Some(end),
++            b"mdat" if offset > 0 && data.is_none() => data = Some(offset + 8..end),
++            b"free" | b"skip" | b"wide" if offset > 0 => {}
++            _ => return None,
++        }
++        if end == store.size() {
++            let data = data?;
++            let streamable = moov? <= data.start - 8;
++            return Some((data, streamable));
++        }
++        offset = end;
++    }
++    None
++}
++
++pub fn inspect(store: &Store) -> Option<Vec<u8>> {
++    let (data, streamable) = layout(store)?;
++    let mp4 = Mp4::read(Reader::new(store), store.size()).ok()?;
++    let movie = &mp4.moov.mvhd;
++    if mp4.is_truncated || mp4.moov.mvex.is_some() || movie.timescale == 0 || !(1..=2).contains(&mp4.moov.traks.len()) || mp4.tracks().len() != mp4.moov.traks.len() {
++        return None;
++    }
++    if !matches!(&mp4.ftyp.major_brand.value, b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1") || movie.matrix != Default::default() {
++        return None;
++    }
++    let duration = movie.duration.checked_mul(1_000_000)? / u64::from(movie.timescale);
++    if !(1..=7 * 86_400_000_000).contains(&duration) {
++        return None;
++    }
++    let mut original = None;
++    for trak in &mp4.moov.traks {
++        let track = mp4.tracks().get(&trak.tkhd.track_id)?;
++        if track.timescale == 0 || track.samples.is_empty() || !track.samples[0].is_sync {
++            return None;
++        }
++        let edit = if let Some(edits) = &trak.edts {
++            let [edit] = edits.elst.as_ref()?.entries.as_slice() else { return None };
++            let rounding = (u64::from(movie.timescale) / 1000).min(1);
++            if edit.media_rate != 1 || edit.media_rate_fraction != 0 || edit.segment_duration == 0 || trak.tkhd.duration == 0
++                || edit.segment_duration.abs_diff(trak.tkhd.duration) > rounding {
++                return None;
++            }
++            edit.media_time
++        } else {
++            0
++        };
++        let mut last = data.start;
++        for sample in &track.samples {
++            if sample.offset < last || !(1..=8 << 20).contains(&sample.size) || sample.duration == 0 {
++                return None;
++            }
++            last = sample.offset.checked_add(sample.size)?;
++            if last > data.end {
++                return None;
++            }
++        }
++        match &trak.mdia.minf.stbl.stsd.contents {
++            StsdBoxContent::Avc1(avc) if original.is_none() => {
++                if track.samples[0].decode_timestamp.checked_neg()? != i64::try_from(edit).ok()? || track.samples[0].composition_timestamp != 0
++                    || trak.tkhd.width.value() != avc.width || trak.tkhd.height.value() != avc.height || trak.tkhd.duration.abs_diff(movie.duration) > u64::from(movie.timescale) / 10 {
++                    return None;
++                }
++                let config = &avc.avcc.contents;
++                if !matches!(config.avc_profile_indication, 66 | 77 | 100) || config.sequence_parameter_sets.is_empty() || config.picture_parameter_sets.is_empty() {
++                    return None;
++                }
++                let m = &trak.tkhd.matrix;
++                if m.u != 0 || m.v != 0 || m.w != 0x40000000 || !matches!([m.a, m.b, m.c, m.d], [65536, 0, 0, 65536] | [0, 65536, -65536, 0] | [-65536, 0, 0, -65536] | [0, -65536, 65536, 0]) {
++                    return None;
++                }
++                original = Some((u32::from(avc.width), u32::from(avc.height)));
++            }
++            StsdBoxContent::Mp4a(audio) => {
++                let config = &audio.esds.as_ref()?.es_desc.dec_config;
++                if edit > 2048 || config.object_type_indication != 0x40 || config.dec_specific.profile != 2 || !(1..=2).contains(&config.dec_specific.chan_conf) || config.dec_specific.freq_index > 12 {
++                    return None;
++                }
++            }
++            _ => return None,
++        }
++    }
++    let (mut width, mut height) = original?;
++    let mut video = Video::open(&mp4, 320, 1)?;
++    if video.duration.abs_diff(duration) > 100_000 {
++        return None;
++    }
++    let pixels = video.poster(store, (width, height))?;
++    let frame = DynamicImage::ImageRgba8(RgbaImage::from_raw(video.size.0, video.size.1, pixels)?);
++    let frame = match video.turn {
++        1 => frame.rotate90(),
++        2 => frame.rotate180(),
++        3 => frame.rotate270(),
++        _ => frame,
++    };
++    if video.turn % 2 == 1 {
++        std::mem::swap(&mut width, &mut height);
++    }
++    let mut out = start_reply(48);
++    for field in [width.into(), height.into(), duration, streamable.into(), frame.width().into(), frame.height().into()] {
++        put(&mut out, field);
++    }
++    frame.to_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut out, 80)).ok()?;
++    (out.len() <= 56 + 128 * 1024).then_some(out)
++}
+diff --git a/tools/portable-client/playback/src/video.rs b/tools/portable-client/playback/src/video.rs
+index db23075fd5f8b5e47bd266f1fb0bac30519a19fa..bdc9b83ed67280150486fc5146e0c63d42a23e73 100644
+--- a/tools/portable-client/playback/src/video.rs
++++ b/tools/portable-client/playback/src/video.rs
+@@ -108,6 +108,27 @@ impl Video {
+         None
+     }
+ 
++    pub fn poster(&mut self, store: &Store, original: (u32, u32)) -> Option<Vec<u8>> {
++        self.unit(store)?;
++        let size = self.size;
++        let hd = self.is_hd;
++        let draw = |frame: &DecodedYUV<'_>| {
++            let dimensions = frame.dimensions();
++            if dimensions != (original.0 as usize, original.1 as usize) {
++                return None;
++            }
++            let (sy, su, sv) = frame.strides();
++            let luma = Plane::new(frame.y(), sy, dimensions, size)?;
++            let mut pixels = Vec::new();
++            rgba(luma, None, [(frame.u(), su), (frame.v(), sv)], hd, false, &mut pixels)?;
++            Some(pixels)
++        };
++        match self.decoder.decode(&self.unit).ok()? {
++            Some(frame) => draw(&frame),
++            None => draw(self.decoder.flush_remaining().ok()?.first()?),
++        }
++    }
++
+     fn time(&self, index: usize) -> u64 {
+         micros(self.samples[index].composition_timestamp, self.samples[index].timescale)
+     }
+@@ -314,11 +335,16 @@ pub fn convert(colour: &client_vp9::Picture, alpha: Option<&client_vp9::Picture>
+     let (width, height) = (colour.width, colour.height);
+     let [sy, su, sv] = colour.strides;
+     let [y, u, v] = &colour.planes;
+-    let mut luma = Plane::new(y, sy, (width, height), size)?;
+-    let mut mask = match alpha {
++    let luma = Plane::new(y, sy, (width, height), size)?;
++    let mask = match alpha {
+         Some(a) => Some(Plane::new(&a.planes[0], a.strides[0], (a.width, a.height), size)?),
+         None => None,
+     };
++    rgba(luma, mask, [(u, su), (v, sv)], colour.is_bt709, colour.is_full_range, out)
++}
++
++fn rgba(mut luma: Plane<'_>, mut mask: Option<Plane<'_>>, [(u, su), (v, sv)]: [(&[u8], usize); 2], hd: bool, full: bool, out: &mut Vec<u8>) -> Option<()> {
++    let (width, height) = (luma.width, luma.height);
+     let (cols, rows) = (luma.cols, luma.rows);
+     let direct = (width, height) == (cols, rows);
+     let middle = |at, from, to| {
+@@ -326,7 +352,7 @@ pub fn convert(colour: &client_vp9::Picture, alpha: Option<&client_vp9::Picture>
+         (first + end) / 4
+     };
+     let columns: Vec<_> = (0..if direct { 0 } else { cols }).map(|x| middle(x, width, cols)).collect();
+-    let (floor, scale, red, green_u, green_v, blue) = match (colour.is_bt709, colour.is_full_range) {
++    let (floor, scale, red, green_u, green_v, blue) = match (hd, full) {
+         (false, false) => (16, 298, 409, 100, 208, 516),
+         (true, false) => (16, 298, 459, 55, 136, 541),
+         (false, true) => (0, 256, 359, 88, 183, 454),
+diff --git a/tools/portable-client/playback/tests/upload.rs b/tools/portable-client/playback/tests/upload.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ffebd9864ff45c48e73efd236f0ba70cdd6408c
+--- /dev/null
++++ b/tools/portable-client/playback/tests/upload.rs
+@@ -0,0 +1,105 @@
++use client_playback::answer;
++
++fn request(command: u64, id: u64, fields: &[&[u8]]) -> Vec<u8> {
++    [&command.to_le_bytes()[..], &id.to_le_bytes()].into_iter().chain(fields.iter().copied()).flatten().copied().collect()
++}
++
++fn word(bytes: &[u8], index: usize) -> u64 {
++    u64::from_le_bytes(bytes[index * 8..index * 8 + 8].try_into().unwrap())
++}
++
++fn upload(data: &[u8], id: u64) -> Option<Vec<u8>> {
++    let body = request(7, id, &[&(data.len() as u64).to_le_bytes()]);
++    let result = (0..20).find_map(|_| {
++        let reply = answer(&body);
++        let Some(reply) = reply else { return Some(None) };
++        if word(&reply, 0) == 0 {
++            return Some(Some(reply[8..].to_vec()));
++        }
++        let (offset, length) = (word(&reply, 1) as usize, word(&reply, 2) as usize);
++        assert!((1..=2 << 20).contains(&length));
++        answer(&request(2, id, &[&(offset as u64).to_le_bytes(), &data[offset..offset + length]])).unwrap();
++        None
++    });
++    answer(&request(6, id, &[])).unwrap();
++    result.unwrap()
++}
++
++#[test]
++fn prepares_an_mp4_without_claiming_tail_metadata_can_stream() {
++    let clip = upload(include_bytes!("media/tone.mp4"), 71).unwrap();
++    assert_eq!([0, 1, 2, 3, 4, 5].map(|index| word(&clip, index)), [320, 180, 4_000_000, 0, 320, 180]);
++    assert!(clip[48..].starts_with(&[0xff, 0xd8]));
++    assert!(clip.ends_with(&[0xff, 0xd9]));
++}
++
++const TONE: &[u8] = include_bytes!("media/tone.mp4");
++
++fn at(bytes: &[u8], name: &[u8]) -> usize {
++    bytes.windows(name.len()).position(|part| part == name).unwrap()
++}
++
++#[test]
++fn checks_track_transforms_edits_and_sample_bounds() {
++    let mut rotated = TONE.to_vec();
++    let start = at(TONE, b"tkhd") + 44;
++    let rotation = [0i32, 65536, 0, -65536, 0].map(i32::to_be_bytes).concat();
++    rotated[start..start + rotation.len()].copy_from_slice(&rotation);
++    let clip = upload(&rotated, 72).unwrap();
++    assert_eq!([0, 1, 4, 5].map(|index| word(&clip, index)), [180, 320, 180, 320]);
++    assert_eq!(image::load_from_memory(&clip[48..]).unwrap().to_rgb8().dimensions(), (180, 320));
++    for (name, offset, value) in [
++        (b"tkhd", 44, 1),
++        (b"elst", 16, 90000),
++        (b"stco", 12, 8),
++        (b"stco", 12, u32::MAX),
++        (b"ftyp", 4, 0),
++        (b"avcC", 4, 0),
++    ] {
++        let mut invalid = TONE.to_vec();
++        let pos = at(TONE, name) + offset;
++        invalid[pos..pos + 4].copy_from_slice(&value.to_be_bytes());
++        assert!(upload(&invalid, 73).is_none(), "{name:?}");
++    }
++    assert!(upload(&TONE[..TONE.len() - 1], 74).is_none());
++    assert!(upload(include_bytes!("media/tone.mp3"), 75).is_none());
++}
++
++#[test]
++fn fast_start_requires_the_complete_metadata_before_the_samples() {
++    let begin = at(TONE, b"mdat") - 4;
++    let end = at(TONE, b"moov") - 4;
++    let mut metadata = TONE[end..].to_vec();
++    let adjustment = metadata.len() as u32;
++    for i in 0..metadata.len() - 4 {
++        if &metadata[i..i + 4] == b"stco" {
++            let read = |bytes: &[u8]| u32::from_be_bytes(bytes[..4].try_into().unwrap());
++            let count = read(&metadata[i + 8..]) as usize;
++            for entry in metadata[i + 12..].chunks_exact_mut(4).take(count) {
++                entry.copy_from_slice(&(read(entry) + adjustment).to_be_bytes());
++            }
++        }
++    }
++    let data = [&TONE[..begin], &metadata, &TONE[begin..end]].concat();
++    let clip = upload(&data, 76).unwrap();
++    assert_eq!(word(&clip, 3), 1);
++    assert!(upload(&data[..data.len() - 1], 77).is_none());
++}
++
++#[test]
++fn tolerates_one_millisecond_of_aac_edit_rounding_but_not_trimming() {
++    let audio = TONE.windows(4).rposition(|name| name == b"elst").unwrap() + 12;
++    for (timescale, delta, accepted) in [(1000i32, -1, true), (1000, 1, true), (100, 1, false), (1000, 2, false), (44100, 4410, false)] {
++        let mut data = TONE.to_vec();
++        let movie = at(TONE, b"mvhd") + 16;
++        data[movie..movie + 4].copy_from_slice(&timescale.to_be_bytes());
++        for (name, offset) in [(b"mvhd", 20), (b"tkhd", 24), (b"elst", 12)] {
++            for (i, _) in TONE.windows(4).enumerate().filter(|(_, bytes)| bytes == name) {
++                let pos = i + offset;
++                let duration = 4 * timescale - if pos == audio { delta } else { 0 };
++                data[pos..pos + 4].copy_from_slice(&duration.to_be_bytes());
++            }
++        }
++        assert_eq!(upload(&data, 78).map(|reply| word(&reply, 2)), accepted.then_some(4_000_000), "scale {timescale}, difference {delta}");
++    }
++}
