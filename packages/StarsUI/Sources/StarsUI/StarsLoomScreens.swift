@@ -37,7 +37,11 @@ public final class GiftModelBuilder: LoomBoundLibrary {
     }
 
     public func attach(_ screen: LoomScreenController) {
-        images.onHeaderReady = { [weak screen] name in _ = screen?.handle("backdropReady", [.string(name)]) }
+        var reported = Set<Int64>()
+        images.onGlyphReady = { [weak screen] id in
+            guard reported.insert(id).inserted else { return }
+            Queue.mainQueue().async { [weak screen] in _ = screen?.handle("glyphReady", [.string(String(id))]) }
+        }
         _ = screen.hostObject("page") {
             GiftUpgradePreview(id: gift.giftId) { [self, files = screen.stickerFiles] attributes in
                 let jobs = DisposableSet()

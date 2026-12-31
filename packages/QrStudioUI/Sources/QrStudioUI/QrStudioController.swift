@@ -129,6 +129,7 @@ public enum QrCard {
         private var profilePalettes: [QrStudioPalette] = []
         private var backdropPalettes: [QrStudioPalette] = []
         private var gifts: [QrStudioGift] = []
+        private lazy var giftImages = UniqueGiftLoomImages(context: context, fallback: QrStudioImageSource(session: self))
         private var resolvedEmoji: [(file: TelegramMediaFile, unicode: String?)] = []
         private var codeState = QrStudioCodeState()
         private var paidPrice: Int64?
@@ -498,11 +499,6 @@ public enum QrCard {
             }
         }
 
-        func gift(for key: String, prefix: String) -> QrStudioGift? {
-            guard key.hasPrefix(prefix), let id = Int64(key.dropFirst(prefix.count).split(separator: ":").first ?? "") else { return nil }
-            return self.gifts.first { $0.id == id }
-        }
-
         func makeLayers() -> LoomHostedLayerFactory {
             { [weak self] element in
                 guard let self else { return nil }
@@ -638,7 +634,7 @@ public enum QrCard {
             }
             libraries.implementSource("app.cardSurface") { _, call, emit in self.observe(call, emit) }
             libraries.implementSource("app.cardBadge") { _, _, emit in self.pillPromise.get().start(next: emit).dispose }
-            (screen.libraries, screen.media, screen.layers, screen.images) = (libraries, makeMedia(), makeLayers(), QrStudioImageSource(session: self))
+            (screen.libraries, screen.media, screen.layers, screen.images) = (libraries, makeMedia(), makeLayers(), giftImages)
             let phone: String? = if case let .user(user) = peer { user.phone ?? "" } else { nil }
             let channel: String? = if case .channel = peer { String(peer.id.id._internalGetInt64Value()) } else { nil }
             screen.state.merge(["sharePeer": .string(String(peer.id.toInt64())), "ownCard": .bool(peer.id == context.peerId),
@@ -851,6 +847,7 @@ public enum QrCard {
 
             let gifts: [LoomApp.Value] = self.gifts.map { gift in
                 .record(["id": .string(String(gift.id)), "ringColor": .string(gift.outer.hex), "inner": .string(gift.inner.hex),
+                         "backdrop": .string(UniqueGiftBackgroundContent(gift: gift.gift).map { giftImages.register($0) } ?? ""),
                          "ink": .string(gift.ink.hex), "label": .string(gift.gift.title), "model": .string(gift.frame?.key ?? "")])
             }
             self.statePromise.set(.record([
@@ -871,15 +868,11 @@ public enum QrCard {
     private final class QrStudioImageSource: LoomImageSource {
         private weak var session: Session?
         private var cache: [String: LoomPixelImage] = [:]
-        private lazy var giftImages = session.map { UniqueGiftLoomImages(context: $0.context) }
 
         init(session: Session) { self.session = session }
         func handles(_ name: String) -> Bool { name.hasPrefix("qrStudio:") }
 
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (_ image: LoomPixelImage?, _ animated: Bool) -> Void) -> LoomImageRequest? {
-            if let gift = session?.gift(for: name, prefix: "qrStudio:giftBg:"), let giftImages, let backdrop = UniqueGiftBackgroundContent(gift: gift.gift) {
-                return giftImages.loadImage(giftImages.backdrop(backdrop, style: .item(giftCenterY: size.height * 0.5, cornerRadius: 16)), size: size, scale: scale, update: update)
-            }
             let cacheKey = "\(name)@\(Int((scale * 10).rounded()))"
             if let cached = self.cache[cacheKey] {
                 update(cached, false)

@@ -36,11 +36,18 @@
       "events": {}, "ids": [], "roles": [], "sizes": {},
       "sample": "side: 160, inset: 0.12"
     },
+    "CollectibleBackdrop": {
+      "family": "stars", "version": 1, "protected": false,
+      "summary": "Radial ground and fading glyph pattern for collectible cards, messages and headers. A profile supplies its moving marks and gradient geometry. The caller owns placement and accessibility.",
+      "parameters": ["width", "height", "name = \"\"", "profile = nil"],
+      "events": {}, "ids": [], "roles": [], "sizes": {},
+      "sample": "width: 110, height: 154, name: \"uniqueGiftBackdrop:d18c96,8a4a5a,3d1520,7,,i,60,16,0\""
+    },
     "GiftBackdropMotion": {
       "family": "stars", "version": 1, "protected": false,
       "summary": "Placement and keyframes for the gift header mask, crossfade and pattern pulse.",
       "parameters": ["width", "height", "centerY", "run", "reveal", "pulse", "frames"],
-      "events": {}, "ids": ["header.backdrop-reveal", "header.backdrop-ink", "header.pattern-pulse"], "roles": [], "sizes": {},
+      "events": {"backdropShown": [1]}, "ids": ["header.backdrop-reveal", "header.backdrop-ink", "header.pattern-pulse"], "roles": [], "sizes": {},
       "sample": "width: 380, height: 304, centerY: 90, run: 1, reveal: true, pulse: true, frames: [[\"key\": \"sample\", \"gradient\": \"uniqueGiftBackdrop:ab4444,552222,0,0,,h,90\", \"pattern\": \"uniqueGiftBackdrop:ab4444,552222,0,1,,hp,90\", \"entering\": true]]"
     },
     "AvatarBackdrop": {
