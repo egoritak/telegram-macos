@@ -167,7 +167,7 @@ final class RustBlockPage {
     func highlight(_ tokens: [RichTextSyntaxToken], in id: BlockID) -> Bool {
         guard let field = fields[Slot(id: id, field: .text)], case .code = field.ref else { return false }
         let text = field.layout.attributedString.string, length = text.utf16.count
-        let fit = tokens.allSatisfy { $0.range.location >= 0 && $0.range.length > 0 && NSMaxRange($0.range) <= length }
+        let fit = tokens.allSatisfy { $0.range.location >= 0 && $0.range.length > 0 && $0.range.length <= length - $0.range.location }
         let accepted = fit ? tokens : []
         guard accepted != field.highlight else { return false }
         field.highlight = accepted
