@@ -18,6 +18,8 @@ final class RustBlockEditor {
 
     enum Offer: UInt8 { case copy, undo, redo, selectAll, buttonRow, inlineButton }
 
+    enum QuoteMenu: UInt8 { case quote, pullQuote, codeBlock }
+
     struct Target: Equatable {
         var id: BlockID
         var field: Field
@@ -54,9 +56,13 @@ final class RustBlockEditor {
     private(set) var marks: [UInt32: CharacterAttributes] = [:]
 
     convenience init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
+        self.init(opening: Self.opening(blocks, direction: direction))
+    }
+
+    static func opening(_ blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) -> [UInt8] {
         var writer = RustBlockWriter()
         writer.document(blocks, direction: direction)
-        self.init(opening: writer.packet(operation: 2, sizes: []))
+        return writer.packet(operation: 2, sizes: [])
     }
 
     init?(opening: [UInt8]) {
@@ -128,6 +134,7 @@ final class RustBlockEditor {
     func toggleCollapsed(_ block: BlockID) -> Reply? { send(13) { $0.text(block.rawValue) } }
     func makeQuote() -> Reply? { send(14) }
     func makePullQuote() -> Reply? { send(15) }
+    func quoteMenu(_ choice: QuoteMenu) -> Reply? { send(69) { $0.bytes(choice.rawValue) } }
     func makeCodeBlock() -> Reply? { send(16) }
     func setCodeLanguage(_ language: String) -> Reply? { send(17) { $0.text(language) } }
 
@@ -206,8 +213,9 @@ final class RustBlockEditor {
         return Array(reader.bytes[reader.offset...])
     }
 
-    func document() -> [CanvasModelBlock]? {
-        guard let packet = opening() else { return nil }
+    func document() -> [CanvasModelBlock]? { opening().flatMap(Self.document) }
+
+    static func document(_ packet: [UInt8]) -> [CanvasModelBlock]? {
         var reader = TelegramRustReader(packet), listed: [UInt32: CharacterAttributes] = [:]
         guard reader.u8() == 2, let count = reader.count() else { return nil }
         for number in 0 ..< count {
