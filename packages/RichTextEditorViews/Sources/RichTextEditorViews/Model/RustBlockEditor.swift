@@ -8,6 +8,10 @@ import TelegramRust
 final class RustBlockEditor {
     enum Field: UInt8 { case text, language, author, title }
 
+    enum TableAction: UInt8 {
+        case addRowAbove, addRowBelow, deleteRows, addColumnLeft, addColumnRight, deleteColumns, toggleBordered = 7, toggleCompact
+    }
+
     enum Movement: UInt8 {
         case left, right, wordLeft, wordRight, paragraphBackward, paragraphForward, documentStart, documentEnd
     }
@@ -135,6 +139,9 @@ final class RustBlockEditor {
     func setMediaGroupKind(_ block: BlockID, _ kind: MediaGroupKind) -> Reply? {
         send(21) { $0.text(block.rawValue); $0.group(kind) }
     }
+    func makeMediaGroup(from block: BlockID, kind: MediaGroupKind, adding mediaIDs: [String]) -> Reply? {
+        send(22) { $0.text(block.rawValue); $0.group(kind); $0.texts(mediaIDs) }
+    }
     func selectCollageTile(group: BlockID, index: Int) -> Reply? { send(23) { $0.text(group.rawValue); $0.counts(index) } }
     func removeCollageTile(group: BlockID, index: Int) -> Reply? { send(24) { $0.text(group.rawValue); $0.counts(index) } }
     func replaceMedia(_ block: BlockID, tile: Int?, mediaID: String) -> Reply? {
@@ -182,6 +189,8 @@ final class RustBlockEditor {
     func setCellBackground(_ color: RGBAColor?) -> Reply? { send(54) { $0.option(color) { $0.color($1) } } }
     func toggleTableBordered() -> Reply? { send(55) }
     func toggleTableCompact() -> Reply? { send(56) }
+    func tableMenu(_ action: TableAction) -> Reply? { send(58) { $0.bytes(action.rawValue) } }
+    func tableMenu(align alignment: TextAlignment) -> Reply? { send(58) { $0.bytes(6); $0.choice(alignment) } }
     func selectTable(_ table: BlockID, _ selection: TableStructuralSelection) -> Reply? {
         send(57) {
             $0.text(table.rawValue)
