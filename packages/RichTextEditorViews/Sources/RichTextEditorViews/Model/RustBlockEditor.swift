@@ -45,12 +45,12 @@ final class RustBlockEditor {
     }
 
     private let editor: LoomBridgeObject
-    private var marks: [UInt32: CharacterAttributes] = [:]
+    private(set) var marks: [UInt32: CharacterAttributes] = [:]
 
     init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
         var writer = RustBlockWriter()
         writer.document(blocks, direction: direction)
-        guard let packet = writer.packet(operation: 2, measured: false),
+        guard let packet = writer.packet(operation: 2, sizes: []),
               let editor = try? LoomBridgeObject(loom_editor_open(0, packet, packet.count)) else { return nil }
         self.editor = editor
     }
@@ -215,7 +215,7 @@ final class RustBlockEditor {
     func endTyping() -> Reply? { send(66) }
     func clearBlockSelection() -> Reply? { send(67) }
 
-    private func lay(_ packet: [UInt8]?) -> TelegramRustReader? {
+    func lay(_ packet: [UInt8]?) -> TelegramRustReader? {
         guard let packet, let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
         return TelegramRustReader(bytes)
     }
@@ -232,7 +232,7 @@ final class RustBlockEditor {
         return reply(writer.packet(operation: 0))
     }
 
-    private func query<Answer>(_ kind: UInt8, _ fields: (inout RustBlockWriter) -> Void,
+    func query<Answer>(_ kind: UInt8, _ fields: (inout RustBlockWriter) -> Void,
                                read: (inout TelegramRustReader, [UInt32: CharacterAttributes]) -> Answer?) -> Answer? {
         var writer = RustBlockWriter()
         writer.bytes(kind)

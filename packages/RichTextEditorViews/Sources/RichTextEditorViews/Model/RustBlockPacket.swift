@@ -14,13 +14,15 @@ struct RustBlockWriter {
     private var definitions: [UInt8] = []
     private var isRefused = false
 
-    func packet(operation: UInt8, measured: Bool = true) -> [UInt8]? {
+    static let noSizes: [UInt8] = [0, 0, 0, 0]
+    var written: [UInt8] { body }
+
+    func packet(operation: UInt8, sizes: [UInt8] = noSizes) -> [UInt8]? {
         guard !isRefused else { return nil }
         var packet = [operation]
         packet.append(littleEndian: UInt32(listed.count))
         packet += definitions
-        if measured { packet.append(littleEndian: UInt32(0)) }
-        return packet + body
+        return packet + sizes + body
     }
 
     mutating func bytes(_ values: UInt8...) { body += values }
@@ -28,6 +30,7 @@ struct RustBlockWriter {
     mutating func counts(_ values: Int...) { values.forEach { body.append(littleEndian: UInt32(clamping: $0)) } }
     mutating func numbers(_ values: Double...) { values.forEach { body.append(littleEndian: $0.bitPattern) } }
     mutating func text(_ value: String) { body.append(counted: value.utf8) }
+    mutating func text(bytes: [UInt8]) { body.append(counted: bytes) }
     mutating func texts(_ values: [String]) { body.append(strings: values) }
     mutating func range(_ value: NSRange) { counts(value.location, value.length) }
     mutating func choice<Value: CaseIterable & Equatable>(_ value: Value) {
@@ -200,11 +203,11 @@ struct RustBlockWriter {
 extension TelegramRustReader {
     var isAtEnd: Bool { offset == bytes.count }
 
-    private mutating func flag() -> Bool? { u8().map { $0 != 0 } }
+    mutating func flag() -> Bool? { u8().map { $0 != 0 } }
 
-    private mutating func id() -> BlockID? { string().map { BlockID($0) } }
+    mutating func id() -> BlockID? { string().map { BlockID($0) } }
 
-    private mutating func choice<Value: CaseIterable>(_: Value.Type = Value.self) -> Value? {
+    mutating func choice<Value: CaseIterable>(_: Value.Type = Value.self) -> Value? {
         guard let index = u8(), Int(index) < Value.allCases.count else { return nil }
         return Value.allCases[Value.allCases.index(Value.allCases.startIndex, offsetBy: Int(index))]
     }
@@ -234,11 +237,11 @@ extension TelegramRustReader {
         return RGBAColor(red: red, green: green, blue: blue, alpha: alpha)
     }
 
-    private mutating func attributes(_ marks: [UInt32: CharacterAttributes]) -> CharacterAttributes? {
+    mutating func attributes(_ marks: [UInt32: CharacterAttributes]) -> CharacterAttributes? {
         u32().flatMap { $0 == 0 ? .plain : marks[$0] }
     }
 
-    private mutating func runs(_ marks: [UInt32: CharacterAttributes]) -> [TextRun]? {
+    mutating func runs(_ marks: [UInt32: CharacterAttributes]) -> [TextRun]? {
         list { reader in
             guard let text = reader.string(), let attributes = reader.attributes(marks) else { return nil }
             return TextRun(text: text, attributes: attributes)
