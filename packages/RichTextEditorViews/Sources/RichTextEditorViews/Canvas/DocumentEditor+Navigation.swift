@@ -6,6 +6,17 @@ extension DocumentEditor {
     public func moveCaretToEnd() { apply(editor?.move(.documentEnd, extending: false)) }
 
     func verticalPosition(from pos: Int, down: Bool) -> Int {
+        if let row = boxes.lastIndex(where: { $0.start <= pos }), case .buttons = boxes[row].content, pos < boxes[row].start + boxes[row].size {
+            let step = down ? 1 : -1
+            for index in stride(from: row + step, to: down ? boxes.endIndex : -1, by: step) {
+                let box = boxes[index]
+                if case .buttons = box.content { return box.start + (down ? 1 : box.size - 2) }
+                if down, case .media? = root.media[box.id] { return box.start }
+                let fields = root.regions([box])
+                if let text = down ? fields.first : fields.last { return text.globalStart + (down ? 0 : text.length) }
+            }
+            return pos
+        }
         let caret = caretRect(forGlobal: pos)
         let step = max(caret.height, 16), x = verticalGoal ?? caret.midX
         let targetY = down ? caret.maxY + step / 2 : caret.minY - step / 2

@@ -161,6 +161,31 @@ final class CanvasNavigationTests: AppKitTestCase {
         XCTAssertEqual(v.leafRegion(containingGlobal: down)!.region.ref, .paragraph(BlockID("b")))
     }
 
+    func testVerticalMovementLeavesTheEntireButtonRow() {
+        let buttons = ["First", "Last"].map { ButtonRef(label: [TextRun(text: $0)], action: .disabled) }
+        let first = Block.buttonRow(ButtonRowBlock(id: BlockID("a"), buttons: buttons))
+        let last = Block.buttonRow(ButtonRowBlock(id: BlockID("b"), buttons: buttons))
+        let view = makeCanvas([first, last])
+        let a = view.boxes[0].start, b = view.boxes[1].start
+        for pill in [1, 2] {
+            XCTAssertEqual(view.verticalPosition(from: a + pill, down: false), a + pill)
+            XCTAssertEqual(view.verticalPosition(from: b + pill, down: true), b + pill)
+            view.setCaret(global: a + pill)
+            XCTAssertTrue(view.performCommand("moveDown:"))
+            XCTAssertEqual(view.head, b + 1)
+            view.setCaret(global: b + pill)
+            XCTAssertTrue(view.performCommand("moveUpAndModifySelection:"))
+            XCTAssertEqual(view.anchor, b + pill)
+            XCTAssertEqual(view.head, a + 2)
+        }
+        XCTAssertEqual(view.currentBlocks(), [first, last])
+
+        let media = MediaBlock(id: BlockID("img"), kind: .image, mediaID: "x", caption: [TextRun(text: "cap")])
+        let photo = makeCanvas([.core(first), .media(media), .core(last)])
+        XCTAssertEqual(photo.verticalPosition(from: photo.boxes[0].start + 2, down: true), photo.boxes[1].start)
+        XCTAssertEqual(photo.verticalPosition(from: photo.boxes[2].start + 1, down: false), photo.lastRenderableGlobal())
+    }
+
     func test_toggleBold_overSelectionInABlock() {
         let v = twoParagraphCanvas()
         v.selectedGlobalRange = (v.boxes[0].start, v.boxes[0].start + 5)
