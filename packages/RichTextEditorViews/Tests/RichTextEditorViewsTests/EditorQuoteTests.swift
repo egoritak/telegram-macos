@@ -35,6 +35,39 @@ struct EditorQuoteTests {
         }
     }
 
+    @Test(arguments: ["blockQuote:", "pullQuote:", "codeBlock:"])
+    func aQuoteMenuChoiceIsOneUndoStep(_ command: String) throws {
+        guard #available(macOS 12, *) else { return }
+        let code = codeBlock("c", "Hello")
+        let pull = Block.pullQuote(PullQuote(id: BlockID("q"), runs: [TextRun(text: "Hello")]))
+        for original in [para("p", "Hello"), code, pull] {
+            let canvas = makeCanvas([original])
+            let body = try #require(canvas.allLeafRegions().first { $0.layout.attributedString.string == "Hello" })
+            let caret = body.globalStart + 1
+            canvas.setCaret(global: caret)
+            #expect(canvas.performCommand(command))
+            let after = canvas.currentBlocks()
+            switch (command, after.first) {
+            case ("blockQuote:", .blockQuote(let quote)):
+                guard case .paragraph(let text)? = quote.children.first else { Issue.record("Missing quoted text"); return }
+                #expect(text.text == "Hello")
+            case ("pullQuote:", .paragraph(let text)) where original == pull: #expect(text.text == "Hello")
+            case ("pullQuote:", .pullQuote(let text)) where original != pull: #expect(text.text == "Hello")
+            case ("codeBlock:", .code(let text)): #expect(text.text == "Hello")
+            default: Issue.record("Unexpected quote menu result")
+            }
+            if original == code && command == "codeBlock:" {
+                #expect(after == [code] && canvas.allowsCommand(named: "undo:") == false)
+            } else {
+                #expect(canvas.performCommand("undo:"))
+                #expect(canvas.currentBlocks() == [original] && canvas.selectedGlobalRange == (caret, caret))
+                #expect(canvas.allowsCommand(named: "undo:") == false)
+                #expect(canvas.performCommand("redo:"))
+                #expect(canvas.currentBlocks() == after)
+            }
+        }
+    }
+
     @Test(arguments: ["", "first 😀 line\nsecond line"])
     func backspaceUnwrapsOnlyParagraphAtItsStart(text: String) throws {
         guard #available(macOS 12, *) else { return }

@@ -349,22 +349,8 @@ final class RichTextEditorCoordinator {
     }
 
     static func quoteMenuItems(_ editor: RichTextEditorView, action: (@escaping () -> Void) -> () -> Void) -> [ContextMenuItem] {
-        let transforms = [
-            "codeBlock": { editor.canvas.makeCodeBlock() },
-            "pullQuote": { editor.canvas.makePullQuote() },
-            "blockQuote": { editor.canvas.wrapInBlockQuote() },
-        ]
-        let commands = Dictionary(uniqueKeysWithValues: transforms.keys.map { id in
-            (id, action {
-                for phase in ["before", "after"] {
-                    let step = menus.value("quoteTransform", [[
-                        "command": .string(id), "phase": .string(phase),
-                        "inCodeBlock": .bool(editor.canvas.isCaretInCodeBlock()),
-                        "inPullQuote": .bool(editor.canvas.currentParagraphFormatState().isPullQuote),
-                    ]], slot: "items")?.asString
-                    if let step { transforms[step]?() }
-                }
-            })
+        let commands = Dictionary(uniqueKeysWithValues: ["codeBlock", "pullQuote", "blockQuote"].map { id in
+            (id, action { _ = editor.canvas.performCommand(id + ":") })
         })
         return documentMenuItems("quoteMenu", facts: ["inTable": .bool(editor.isCaretInTable)], actions: commands)
     }

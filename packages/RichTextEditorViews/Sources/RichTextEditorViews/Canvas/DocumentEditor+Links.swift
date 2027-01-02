@@ -14,11 +14,14 @@ extension DocumentEditor {
 
     public func applyLink(text rawText: String, url: String?) {
         let text = rawText.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-        if text.isEmpty || text != selectedText() {
-            commitText(text)
-            selectedGlobalRange = (head - text.utf16.count, head)
+        if !text.isEmpty, text == selectedText() { return setLink(url) }
+        if !hasSelection { breakUndoCoalescing() }
+        if !text.isEmpty, var typing {
+            typing.link = url
+            apply(editor?.type(as: typing), reporting: false)
         }
-        setLink(url)
+        commitText(text)
+        selectedGlobalRange = (head - text.utf16.count, head)
     }
 
     public func currentLink() -> String? {
