@@ -205,9 +205,15 @@ final class RustBlockEditor {
     func undo() -> Reply? { send(63) }
     func redo() -> Reply? { send(64) }
 
-    func replaceButton(row: BlockID, index: Int, with button: ButtonRef?) -> Reply? { nil }
-    func endTyping() -> Reply? { nil }
-    func clearBlockSelection() -> Reply? { nil }
+    func replaceButton(row: BlockID, index: Int, with button: ButtonRef?) -> Reply? {
+        send(65) {
+            $0.text(row.rawValue)
+            $0.counts(index)
+            $0.option(button) { $0.button($1) }
+        }
+    }
+    func endTyping() -> Reply? { send(66) }
+    func clearBlockSelection() -> Reply? { send(67) }
 
     private func lay(_ packet: [UInt8]?) -> TelegramRustReader? {
         guard let packet, let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
