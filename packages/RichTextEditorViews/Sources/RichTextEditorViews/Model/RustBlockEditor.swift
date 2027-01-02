@@ -12,6 +12,8 @@ final class RustBlockEditor {
         case left, right, wordLeft, wordRight, paragraphBackward, paragraphForward, documentStart, documentEnd
     }
 
+    enum Offer: UInt8 { case copy, undo, redo, selectAll, buttonRow, inlineButton }
+
     struct Target: Equatable {
         var id: BlockID
         var field: Field
@@ -47,11 +49,14 @@ final class RustBlockEditor {
     private let editor: LoomBridgeObject
     private(set) var marks: [UInt32: CharacterAttributes] = [:]
 
-    init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
+    convenience init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
         var writer = RustBlockWriter()
         writer.document(blocks, direction: direction)
-        let packet = writer.packet(operation: 2, sizes: [])
-        guard let editor = try? LoomBridgeObject(loom_editor_open(0, packet, packet.count)) else { return nil }
+        self.init(opening: writer.packet(operation: 2, sizes: []))
+    }
+
+    init?(opening: [UInt8]) {
+        guard let editor = try? LoomBridgeObject(loom_editor_open(0, opening, opening.count)) else { return nil }
         self.editor = editor
     }
 
@@ -185,17 +190,27 @@ final class RustBlockEditor {
         }
     }
 
+    func opening() -> [UInt8]? {
+        var writer = RustBlockWriter()
+        writer.bytes(13)
+        guard var reader = lay(writer.packet(operation: 2)), reader.u8() == 1 else { return nil }
+        return Array(reader.bytes[reader.offset...])
+    }
+
     func document() -> [CanvasModelBlock]? {
-        query(13, { _ in }) { reader, _ -> [CanvasModelBlock]?? in
-            guard reader.u8() == 2, let count = reader.count() else { return nil }
-            var listed: [UInt32: CharacterAttributes] = [:]
-            for number in 0 ..< count {
-                guard let mark = reader.definition(listed) else { return nil }
-                listed[UInt32(number + 1)] = mark
-            }
-            guard reader.choice(DocumentLayoutDirection.self) != nil else { return nil }
-            return reader.blocks(listed)
-        }.flatMap { $0 }
+        guard let packet = opening() else { return nil }
+        var reader = TelegramRustReader(packet), listed: [UInt32: CharacterAttributes] = [:]
+        guard reader.u8() == 2, let count = reader.count() else { return nil }
+        for number in 0 ..< count {
+            guard let mark = reader.definition(listed) else { return nil }
+            listed[UInt32(number + 1)] = mark
+        }
+        guard reader.choice(DocumentLayoutDirection.self) != nil, let blocks = reader.blocks(listed), reader.isAtEnd else { return nil }
+        return blocks
+    }
+
+    func allows(_ offer: Offer) -> Bool {
+        query(2, { $0.bytes(offer.rawValue) }) { reader, _ in reader.flag() } ?? false
     }
 
     func copy(allowingMedia: Bool) -> (text: String, blocks: [CanvasModelBlock])? {

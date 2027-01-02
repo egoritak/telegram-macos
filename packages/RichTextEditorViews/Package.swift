@@ -69,6 +69,8 @@ let viewsTarget: Target = .target(
         .product(name: "TelegramRust", package: "TelegramRust"),
         .product(name: "ThemeInk", package: "TelegramTheme"),
         .product(name: "LoomApp", package: "Loom"),
+        .product(name: "LoomBridge", package: "Loom"),
+        .product(name: "CLoomBridge", package: "Loom"),
         .product(name: "LoomCore", package: "Loom"),
         .product(name: "LoomUI", package: "Loom"),
         .product(name: "LoomTelegram", package: "LoomTelegram"),

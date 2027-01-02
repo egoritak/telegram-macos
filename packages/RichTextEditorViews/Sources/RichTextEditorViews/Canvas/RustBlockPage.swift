@@ -164,6 +164,17 @@ final class RustBlockPage {
         }
     }
 
+    func highlight(_ tokens: [RichTextSyntaxToken], in id: BlockID) -> Bool {
+        guard let field = fields[Slot(id: id, field: .text)], case .code = field.ref else { return false }
+        let text = field.layout.attributedString.string, length = text.utf16.count
+        let fit = tokens.allSatisfy { $0.range.location >= 0 && $0.range.length > 0 && NSMaxRange($0.range) <= length }
+        let accepted = fit ? tokens : []
+        guard accepted != field.highlight else { return false }
+        field.highlight = accepted
+        return field.layout.setText(text, attributes: CodeBlockBox.codeAttributes(appearance: mapper.appearance),
+                                    foreground: accepted.map { ($0.range, $0.color) })
+    }
+
     private func rendered(_ runs: [TextRun], as field: BlockField) -> NSAttributedString {
         let plain = runs.map(\.text).joined()
         switch field.ref {
@@ -194,7 +205,7 @@ final class RustBlockPage {
 
     private func add(_ ref: TextNodeRef, _ id: BlockID, _ field: RustBlockEditor.Field, _ runs: [TextRun],
                      style: ParagraphStyleName = .body, list: ListMembership? = nil, paragraph: ParagraphAttributes = .default) {
-        let made = BlockField(ref: ref, text: NSAttributedString(), style: style, list: list, paragraph: paragraph)
+        let made = BlockField(ref: ref, text: NSAttributedString(string: ""), style: style, list: list, paragraph: paragraph)
         made.layout.attributedString = rendered(runs, as: made)
         fields[Slot(id: id, field: field)] = made
     }
