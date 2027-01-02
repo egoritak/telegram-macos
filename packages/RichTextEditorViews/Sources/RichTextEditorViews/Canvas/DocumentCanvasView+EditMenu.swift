@@ -183,10 +183,10 @@ extension DocumentCanvasSession {
         case "moveRight:": return collapses ? selTo : nextTextPosition(after: head)
         case "moveUp:", "moveDown:": return verticalPosition(from: head, down: movement == "moveDown:")
         case "pageUp:", "pageDown:": return pagePosition(down: movement == "pageDown:")
-        case "moveWordLeft:", "moveWordBackward:": return tokenizer.wordBoundary(fromGlobal: head, forward: false)
-        case "moveWordRight:", "moveWordForward:": return tokenizer.wordBoundary(fromGlobal: head, forward: true)
-        case "moveToLeftEndOfLine:", "moveToBeginningOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: false)
-        case "moveToRightEndOfLine:", "moveToEndOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: true)
+        case "moveWordLeft:", "moveWordBackward:": return wordTarget(from: head, forward: false)
+        case "moveWordRight:", "moveWordForward:": return wordTarget(from: head, forward: true)
+        case "moveToLeftEndOfLine:", "moveToBeginningOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: false) ?? offTextTarget(from: head, forward: false)
+        case "moveToRightEndOfLine:", "moveToEndOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: true) ?? offTextTarget(from: head, forward: true)
         case "moveParagraphBackward:":
             guard let region = allLeafRegions().last(where: { $0.globalStart < head }) else { return firstRenderableGlobal() }
             return region.globalStart + region.line(at: head - region.globalStart - 1).start
@@ -199,6 +199,20 @@ extension DocumentCanvasSession {
         case "moveToEndOfDocument:": return lastRenderableGlobal()
         default: return nil
         }
+    }
+
+    private func offTextTarget(from pos: Int, forward: Bool) -> Int {
+        guard isGapPosition(pos) else { return snapToRenderable(pos, forward: forward) }
+        return forward ? nextTextPosition(after: pos) : prevTextPosition(before: pos)
+    }
+
+    private func wordTarget(from pos: Int, forward: Bool) -> Int {
+        if let place = tokenizer.wordBoundary(fromGlobal: pos, forward: forward) { return place }
+        guard let (region, _) = leafRegion(containingGlobal: pos) else { return offTextTarget(from: pos, forward: forward) }
+        if forward, tokenizer.system == .windows { return nextTextPosition(after: pos) }
+        let edge = forward ? region.globalStart + region.length : region.globalStart
+        let next = forward ? nextTextPosition(after: edge) : prevTextPosition(before: edge)
+        return next == edge || isGapPosition(next) ? next : wordTarget(from: next, forward: forward)
     }
 
     private func pagePosition(down: Bool) -> Int {
