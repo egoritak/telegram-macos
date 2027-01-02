@@ -32,7 +32,7 @@ final class EmojiTests: AppKitTestCase {
         view.syncEmojiViews()
         view.cullEmojiFrames()
         XCTAssertEqual(view.lastEmojiValues, snapshot)
-        view.setCaret(global: view.boxes[0].textStart)
+        view.setCaret(global: view.boxes[0].start)
         view.commitText("Hello ")
         view.layoutSubtreeIfNeeded()
         let moved = try XCTUnwrap(view.emojiFrames["first"])
@@ -161,14 +161,12 @@ final class EmojiTests: AppKitTestCase {
 
         editor.selectAll()
         let copied = editor.canvas.selectedFragment()
-        let endPos = editor.canvas.boxes[0].textStart + editor.canvas.boxes[0].textLength
-        editor.canvas.setCaret(global: endPos)
-        editor.canvas.insertFragment(copied)
-        editor.view.layoutSubtreeIfNeeded()
-
-        XCTAssertEqual(editor.canvas.emojiFrames.count, 2)
-        let frames = editor.canvas.emojiFrames.values.map(\.canvasFrame)
-        guard frames.count == 2 else { return }
-        XCTAssertNotEqual(frames[0].minX, frames[1].minX)
+        for count in 2...3 {
+            editor.canvas.setCaret(global: editor.canvas.lastRenderableGlobal())
+            editor.canvas.insertFragment(copied)
+            editor.view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(editor.canvas.emojiFrames.count, count)
+            XCTAssertEqual(Set(editor.canvas.emojiFrames.values.map { $0.canvasFrame.minX }).count, count)
+        }
     }
 }

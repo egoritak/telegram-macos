@@ -49,14 +49,14 @@ struct EditorLinkTests {
         let paragraph = ParagraphBlock(id: BlockID("p"), runs: [link, neighbor])
         let canvas = makeCanvas([.paragraph(paragraph)])
         selectParagraph(canvas, "p", 0, 8)
-        let undo = withUndo(canvas) { canvas.removeLink() }
+        canvas.removeLink()
         let result = runs(canvas, "p")
         #expect(result.allSatisfy { $0.attributes.link == nil })
         #expect(result.filter { $0.attributes.underline }.map(\.text) == ["word"])
-        let box = try #require(canvas.boxes.first as? BlockBox)
+        let box = try #require(canvas.allLeafRegions().first)
         let color = box.layout.attributedString.attribute(.foregroundColor, at: 0, effectiveRange: nil)
         #expect(PlatformColor.attribute(color) == canvas.editorAppearance.defaultForeground)
-        undo.undo()
+        #expect(canvas.performCommand("undo:"))
         #expect(runs(canvas, "p").first?.attributes.link == link.attributes.link)
         #expect(runs(canvas, "p").last?.attributes.underline == true)
     }

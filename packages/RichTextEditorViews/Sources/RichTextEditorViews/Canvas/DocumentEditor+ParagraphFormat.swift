@@ -18,198 +18,43 @@ public struct ParagraphFormatState: Equatable {
 
 @available(macOS 12, *)
 extension DocumentEditor {
-    func selectionTouchesRange(lo: Int, hi: Int) -> Bool {
-        guard selFrom <= hi else { return false }
-        return !hasSelection ? selFrom >= lo : selTo > lo
-    }
-
-    private func forEachSelectedParagraph(_ visit: (BlockBox) -> Void) {
-        let first = root.lastNodeIndex(startingAtOrBefore: selFrom) ?? 0
-        for box in boxes[first...] {
-            if box.nodeStart > selTo { break }
-            if let paragraph = box as? BlockBox,
-               selectionTouchesRange(lo: paragraph.textStart, hi: paragraph.textStart + paragraph.textLength) {
-                visit(paragraph)
-            }
-        }
-    }
-
     public func currentParagraphFormatState() -> ParagraphFormatState {
         var state = ParagraphFormatState()
         var first = true
-        forEachSelectedParagraph { paragraph in
-            let list = paragraph.listMembership.map { ParagraphListSelection.marker($0.marker) } ?? .none
-            let alignment = paragraph.paragraphAttributes.alignment
+        let top = Set(order)
+        for block in boxes where top.contains(block.id) {
+            guard let paragraph = root.fields[.init(id: block.id, field: .text)], case .paragraph = paragraph.ref else { continue }
+            if block.start > selTo { break }
+            guard selFrom <= block.start + paragraph.layout.length, !hasSelection || selTo > block.start else { continue }
+            let list = paragraph.list.map { ParagraphListSelection.marker($0.marker) } ?? .none
+            let alignment = paragraph.paragraph.alignment
             state.style = first || state.style == paragraph.style ? paragraph.style : nil
             state.list = first || state.list == list ? list : .mixed
             state.alignment = first || state.alignment == alignment ? alignment : nil
             first = false
         }
-        state.isPullQuote = resolveBox(at: selFrom)?.box is PullQuoteBox
+        if case .pullQuote = leafRegion(containingGlobal: selFrom)?.region.ref { state.isPullQuote = true }
         return state
     }
 
-    public func setParagraphStyle(_ name: ParagraphStyleName) {
-        guard !boxes.isEmpty else { return }
-        editing {
-            forEachSelectedParagraph { p in
-                p.style = name
-                var para = p.currentParagraph()
-                for index in para.runs.indices {
-                    para.runs[index].attributes.fontSize = nil
-                    para.runs[index].attributes.fontFamily = nil
-                }
-                p.layout.attributedString = mapper.attributedString(for: para)
-            }
-            recomputeSpans()
+    public func setParagraphStyle(_ name: ParagraphStyleName) { apply(editor?.setParagraphStyle(name)) }
+    public func makeCodeBlock() { apply(editor?.makeCodeBlock()) }
+    public func wrapInBlockQuote() { apply(editor?.makeQuote()) }
+    public func makePullQuote() { apply(editor?.makePullQuote()) }
+    public func setCodeBlockLanguage(_ language: String?) { apply(editor?.setCodeLanguage(language ?? "")) }
+
+    private var codeBlock: BlockID? {
+        switch leafRegion(containingGlobal: selFrom)?.region.ref {
+        case .code(let id), .codeLanguage(let id): return id
+        default: return nil
         }
     }
 
-    private func selectedBoxRange(in boxes: [CanvasBlock]) -> ClosedRange<Int>? {
-        let touched = boxes.indices.filter { selectionTouchesRange(lo: boxes[$0].textStart, hi: boxes[$0].textStart + boxes[$0].textLength) }
-        return touched.first.map { $0...touched[touched.count - 1] }
-    }
-
-    private func replaceBoxes(_ range: ClosedRange<Int>, in stack: BlockStack, with replacement: [CanvasBlock]) {
-        func textPositions() -> [Int] {
-            stack.boxes[range.lowerBound...].flatMap { $0.leafRegions() }.flatMap { region -> [Int] in
-                if case .codeLanguage = region.ref { return [] }
-                return Array(region.globalStart...region.globalStart + region.length)
-            }
-        }
-        let old = textPositions(), offsets = [anchor, head].map { position in old.firstIndex { $0 >= position } ?? 0 }
-        stack.boxes.replaceSubrange(range, with: replacement)
-        recomputeSpans()
-        let new = textPositions()
-        guard !new.isEmpty else { return setCaret(global: snapToRenderable(head, forward: false)) }
-        anchor = new[min(offsets[0], new.count - 1)]; head = new[min(offsets[1], new.count - 1)]
-    }
-
-    public func makeCodeBlock() {
-        guard let range = selectedBoxRange(in: boxes) else { return }
-        guard boxes[range].allSatisfy({ $0 is BlockBox || $0 is CodeBlockBox }) else { return }
-        editing {
-            if range.count == 1, let code = boxes[range.lowerBound] as? CodeBlockBox {
-                let paragraphs = code.currentCode().text.components(separatedBy: "\n").map { makeBodyParagraph(text: $0) }
-                return replaceBoxes(range, in: root, with: paragraphs)
-            }
-            let text = boxes[range].compactMap { box -> String? in
-                if let paragraph = box as? BlockBox { return paragraph.currentParagraph().text }
-                return (box as? CodeBlockBox)?.currentCode().text
-            }.joined(separator: "\n")
-            let code = CodeBlock(id: BlockID.generate(), language: nil, runs: [TextRun(text: text)])
-            replaceBoxes(range, in: root, with: [CodeBlockBox(code: code, mapper: mapper, width: effectiveWidth)])
-        }
-    }
-
-    public func isCaretInCodeBlock() -> Bool {
-        caretCodeBox() != nil
-    }
-
-    func caretCodeBox() -> CodeBlockBox? {
-        if let code = activeStack(at: selFrom)?.box as? CodeBlockBox { return code }
-        if let (region, _) = leafRegion(containingGlobal: selFrom),
-           case let .codeLanguage(id) = region.ref {
-            return stackContainingCodeBox(id: id)?.box
-        }
-        return nil
-    }
+    public func isCaretInCodeBlock() -> Bool { codeBlock != nil }
 
     public func caretCodeBlockLanguage() -> String? {
-        caretCodeBox()?.currentCode().language
-    }
-
-    public func setCodeBlockLanguage(_ language: String?) {
-        guard let code = caretCodeBox() else { return }
-        let normalized = language?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        editing {
-            let start = code.nodeStart + 1
-            let oldEnd = start + code.languageLength
-            code.languageLayout.setText(normalized, attributes: CodeBlockBox.languageAttributes(appearance: mapper.appearance))
-            recomputeSpans()
-            let newEnd = start + code.languageLength
-            func remap(_ position: Int) -> Int {
-                if position > oldEnd { return clampGlobal(position + (newEnd - oldEnd)) }
-                if position <= start { return position }
-                if position >= newEnd { return newEnd }
-                return start + (normalized as NSString).rangeOfComposedCharacterSequence(at: position - start).location
-            }
-            anchor = remap(anchor)
-            head = remap(head)
-        }
-    }
-
-    public func wrapInBlockQuote() {
-        let lo = selFrom, hi = selTo
-        guard !isInsideTable(lo), !isInsideTable(hi) else { return }
-        let stack = (sameOwningStack(lo, hi) ? activeStack(at: lo)?.stack : nil) ?? root
-        guard let range = selectedBoxRange(in: stack.boxes) else { return }
-        guard !stack.boxes[range].contains(where: { $0 is CaptionedMediaBlock }) else { return }
-        let model = BlockQuote(id: .generate(), children: stack.boxes[range].map { $0.currentBlock() }, collapsed: false)
-        let quote = BlockQuoteBox(blockQuote: model, mapper: mapper, width: effectiveWidth)
-        editing { replaceBoxes(range, in: stack, with: [quote]) }
-    }
-
-    func enclosingBlockQuote(at position: Int) -> (box: BlockQuoteBox, parentStack: BlockStack, index: Int)? {
-        var result: (BlockQuoteBox, BlockStack, Int)?
-        func walk(_ stack: BlockStack) {
-            guard let index = stack.lastNodeIndex(startingAtOrBefore: position) else { return }
-            let box = stack.boxes[index]
-            guard position > box.nodeStart, position < box.nodeStart + box.nodeSize else { return }
-            if let quote = box as? BlockQuoteBox {
-                result = (quote, stack, index)
-                walk(quote.children)
-            } else if let table = box as? TableBlockBox {
-                for cell in table.cells.joined() { walk(cell) }
-            }
-        }
-        walk(root)
-        return result
-    }
-
-    func unwrapBlockQuoteLevel() {
-        guard let (bqBox, parentStack, index) = enclosingBlockQuote(at: selFrom), case .blockQuote(let model) = bqBox.currentBlock() else { return }
-        let childBoxes = model.children.compactMap { makeBox(for: $0, mapper: mapper, width: effectiveWidth) }
-        editing { replaceBoxes(index...index, in: parentStack, with: childBoxes) }
-    }
-
-    public func makePullQuote() {
-        guard let range = selectedBoxRange(in: boxes),
-              boxes[range].allSatisfy({ $0 is BlockBox || $0 is PullQuoteBox }) else { return }
-        func runsWithAuthor(_ quote: PullQuote) -> [TextRun] {
-            quote.author.isEmpty ? quote.runs : quote.runs + [TextRun(text: "\n")] + quote.author
-        }
-        editing {
-            if range.count == 1, let quote = boxes[range.lowerBound] as? PullQuoteBox,
-               case .pullQuote(let model) = quote.currentBlock() {
-                let paragraphs = splitRunsOnNewlines(runsWithAuthor(model)).map { runs in
-                    BlockBox(paragraph: ParagraphBlock(id: BlockID.generate(), runs: runs), mapper: mapper, width: effectiveWidth)
-                }
-                return replaceBoxes(range, in: root, with: paragraphs)
-            }
-            var runs: [TextRun] = []
-            for (index, box) in boxes[range].enumerated() {
-                if index > 0 { runs.append(TextRun(text: "\n")) }
-                if let paragraph = box as? BlockBox {
-                    runs.append(contentsOf: paragraph.currentParagraph().runs)
-                } else if let quote = box as? PullQuoteBox, case .pullQuote(let model) = quote.currentBlock() {
-                    runs.append(contentsOf: runsWithAuthor(model))
-                }
-            }
-            let quote = PullQuote(id: BlockID.generate(), runs: runs)
-            replaceBoxes(range, in: root, with: [PullQuoteBox(pullQuote: quote, mapper: mapper, width: effectiveWidth)])
-        }
-    }
-
-    func splitRunsOnNewlines(_ runs: [TextRun]) -> [[TextRun]] {
-        var paras: [[TextRun]] = [[]]
-        for run in runs {
-            let parts = run.text.components(separatedBy: "\n")
-            for (i, part) in parts.enumerated() {
-                if i > 0 { paras.append([]) }
-                if !part.isEmpty { paras[paras.count - 1].append(TextRun(text: part, attributes: run.attributes)) }
-            }
-        }
-        return paras
+        guard let codeBlock, let language = root.fields[.init(id: codeBlock, field: .language)] else { return nil }
+        let value = language.layout.attributedString.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 }

@@ -28,18 +28,18 @@ final class CanvasRichClipboardTests: AppKitTestCase {
             let v = makeCanvas([.core(para("a", "Above")), block, .core(para("z", "Below"))])
             let pb = FakePasteboard()
             v.pasteboard = pb
-            let above = v.boxes[0].textStart, node = v.boxes[1].nodeStart, inCaption = v.boxes[1].textStart, below = v.boxes[2].textStart
+            let above = v.boxes[0].start, node = v.boxes[1].start, inCaption = v.allLeafRegions()[1].globalStart, below = v.boxes[2].start
             let before = v.currentModelBlocks()
             for selection in [(above, below + 5), (below + 5, above), (node, inCaption), (node, below), (above, inCaption)] {
                 v.selectedGlobalRange = selection
                 v.copySelectionToPasteboard()
                 let copied = pb.string
                 pb.string = nil
-                let undo = withUndo(v) { v.cut() }
+                v.cut()
                 XCTAssertEqual(pb.string, copied)
                 XCTAssertEqual(v.currentModelBlocks(), before)
                 XCTAssertTrue(v.selectedGlobalRange == selection)
-                XCTAssertFalse(undo.canUndo)
+                XCTAssertEqual(v.allowsCommand(named: "undo:"), false)
             }
         }
     }
@@ -52,16 +52,16 @@ final class CanvasRichClipboardTests: AppKitTestCase {
             for tail in [[], [line("")]] {
                 for newline in ["\n", "\r\n", nil] {
                     let (pb, v) = pasting([.blockQuote(BlockQuote(id: BlockID("q"), children: [example]))] + tail)
-                    let start = v.boxes[0].leafRegions()[0].globalStart, before = v.currentBlocks()
+                    let start = v.allLeafRegions()[0].globalStart, before = v.currentBlocks()
                     v.setCaret(global: start + 1)
                     pb.string = newline.map { "one\($0)\($0)\ttwo" }
                     if newline == nil { pb.richFragment = try! DocumentCodec.encode(Document(blocks: [copied])) }
-                    let undo = withUndo(v) { v.pasteFromPasteboard() }
+                    v.pasteFromPasteboard()
                     guard case .blockQuote(let quote) = v.currentBlocks()[0] else { return XCTFail() }
-                    XCTAssertEqual(quote.children.map { DocumentEditor.plainText(of: [$0]) }, ["Eone", "", "\ttwoxample"])
+                    XCTAssertEqual(quote.children.map { block -> String? in if case .paragraph(let paragraph) = block { return paragraph.text }; return nil }, ["Eone", "", "\ttwoxample"])
                     XCTAssertEqual(v.currentBlocks().count, before.count)
                     XCTAssertEqual(v.text(inGlobalRange: start, v.head), "Eone\ttwo")
-                    undo.undo()
+                    XCTAssertTrue(v.performCommand("undo:"))
                     XCTAssertEqual(v.currentBlocks(), before)
                 }
             }
@@ -69,7 +69,7 @@ final class CanvasRichClipboardTests: AppKitTestCase {
         let hollow = Block.blockQuote(BlockQuote(id: BlockID("h"), children: []))
         for (offset, length, empty) in [(0, 2, hollow), (3, 2, .blockQuote(BlockQuote(id: BlockID("n"), children: [hollow]))), (3, 0, .table(.empty(rows: 1, columns: 1)))] {
             let v = canvas([.blockQuote(BlockQuote(id: BlockID("q"), children: [line("Example")]))])
-            let start = v.boxes[0].leafRegions()[0].globalStart, before = v.currentBlocks()
+            let start = v.allLeafRegions()[0].globalStart, before = v.currentBlocks()
             v.selectedGlobalRange = (start + offset, start + offset + length)
             v.insertFragment([empty])
             XCTAssertEqual(v.currentBlocks(), before)
@@ -79,7 +79,7 @@ final class CanvasRichClipboardTests: AppKitTestCase {
     func testPasteContextEnclosesNativeHostAndPlainImports() throws {
         for route in 0..<5 {
             let (pb, v) = pasting([para("p", "x")])
-            v.setCaret(global: v.boxes[0].textStart + v.boxes[0].textLength)
+            v.setCaret(global: v.lastRenderableGlobal())
             let fragment = [Block.paragraph(ParagraphBlock(id: BlockID("pasted"), runs: [bold("hello")]))]
             pb.string = route == 3 ? "hello\r\nworld" : "hello"
             if route == 0 { pb.richFragment = try DocumentCodec.encode(Document(blocks: fragment)) }

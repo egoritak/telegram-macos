@@ -13,24 +13,26 @@ final class CanvasMediaGroupTests: AppKitTestCase {
     private func seeded(mosaic: (([String], CGFloat) -> [CGRect])? = stackedMosaic) -> DocumentCanvasSession {
         let v = makeCanvas([para("p", "hi")], width: 400, host: true)
         if let m = mosaic { v.mediaGroupMosaic = m }
-        v.setCaret(global: v.boxes[0].textStart + v.boxes[0].textLength)
+        v.setCaret(global: v.lastRenderableGlobal())
         return v
     }
 
-    private func groups(_ v: DocumentCanvasSession) -> [MediaGroupBlockBox] { v.boxes.compactMap { $0 as? MediaGroupBlockBox } }
+    private func groups(_ v: DocumentCanvasSession) -> [MediaGroupBlock] {
+        v.currentModelBlocks().compactMap { if case .mediaGroup(let group) = $0 { return group }; return nil }
+    }
 
     func test_collageCreationMosaicCapsCaptionOutgoingAndConversion() throws {
         XCTAssertEqual(MediaGroupBlock(id: BlockID("g"), mediaIDs: (0..<15).map { "m\($0)" }).mediaIDs.count, 10)
 
         let vNoM = seeded(mosaic: nil)
         vNoM.insertMediaGroup(kind: .collage, mediaIDs: ["a", "b"])
-        XCTAssertEqual(groups(vNoM).first?.mediaAreaHeight ?? 0, 200, accuracy: 0.5)
+        XCTAssertEqual(vNoM.mediaArea(try XCTUnwrap(groups(vNoM).first).id).height, 200, accuracy: 0.5)
 
         let v = seeded()
         v.insertMediaGroup(kind: .collage, mediaIDs: ["a", "b", "c"])
         let g = try XCTUnwrap(groups(v).first)
         XCTAssertTrue((g.kind, g.mediaIDs) == (.collage, ["a", "b", "c"]))
-        XCTAssertEqual(g.mediaAreaHeight, 300, accuracy: 0.5)
+        XCTAssertEqual(v.mediaArea(g.id).height, 300, accuracy: 0.5)
         XCTAssertTrue(v.placeholderDraws().map(\.text).contains("Add caption…"))
 
         v.commitText("hey")
@@ -44,14 +46,14 @@ final class CanvasMediaGroupTests: AppKitTestCase {
         let vs = seeded()
         vs.mediaGroupSliderUpdateProvider = { _, _, w, _ in TestHostView(frame: CGRect(x: 0, y: 0, width: w, height: 250)) }
         vs.insertMediaGroup(kind: .slideshow, mediaIDs: ["a", "b", "c"]); vs.layoutSubtreeIfNeeded()
-        XCTAssertEqual(groups(vs).first?.hostHeight ?? 0, 250, accuracy: 0.5)
+        XCTAssertEqual(vs.mediaArea(try XCTUnwrap(groups(vs).first).id).height, 250, accuracy: 0.5)
 
         let vc = seeded()
         vc.insertMediaBlock(kind: .file, mediaID: "solo")
-        let mediaID = try XCTUnwrap(vc.boxes.compactMap { ($0 as? MediaBlockBox)?.id }.first)
+        let mediaID = try XCTUnwrap(vc.root.media.keys.first)
         vc.convertMediaToGroup(blockID: mediaID, kind: .collage, addingMediaIDs: ["extra1", "extra2"])
         XCTAssertEqual(groups(vc).first?.mediaIDs, ["solo", "extra1", "extra2"])
-        XCTAssertTrue(vc.boxes.compactMap { $0 as? MediaBlockBox }.isEmpty)
+        XCTAssertTrue(vc.root.media.values.allSatisfy { if case .mediaGroup = $0 { return true }; return false })
 
         let rid = BlockID("slider-round-trip")
         let vr = makeCanvas([.mediaGroup(MediaGroupBlock(id: rid, kind: .collage, mediaIDs: ["a", "b"], spoilers: [true, false]))])
@@ -70,13 +72,14 @@ final class CanvasMediaGroupTests: AppKitTestCase {
         XCTAssertEqual(v.mediaID(forBlock: g.id, tileIndex: 2), "c")
         XCTAssertNil(v.mediaID(forBlock: g.id, tileIndex: 5))
         XCTAssertNil(v.mediaID(forBlock: BlockID("nonexistent"), tileIndex: 0))
-        let ctx = v.mediaContext(atCanvasPoint: CGPoint(x: g.frame.midX, y: g.frame.minY + 5))
+        let frame = try XCTUnwrap(v.boxes.first { $0.id == g.id }).frame
+        let ctx = v.mediaContext(atCanvasPoint: CGPoint(x: frame.midX, y: frame.minY + 5))
         XCTAssertTrue((ctx?.kind, ctx?.blockID) == ("collage", g.id.rawValue))
 
         v.selectCollageTile(group: g.id, index: 1); XCTAssertEqual(v.selectedCollageTile?.index, 1)
         v.selectCollageTile(group: g.id, index: 1); XCTAssertNil(v.selectedCollageTile)
         v.selectCollageTile(group: g.id, index: 0)
-        v.setCaret(global: v.boxes[0].textStart); v.commitText("x")
+        v.setCaret(global: v.boxes[0].start); v.commitText("x")
         XCTAssertNil(v.selectedCollageTile)
 
         v.selectCollageTile(group: g.id, index: 1); v.performDeleteBackward()
@@ -85,7 +88,7 @@ final class CanvasMediaGroupTests: AppKitTestCase {
         XCTAssertTrue(groups(v).isEmpty)
 
         let vDel = seeded(); vDel.insertMediaGroup(kind: .collage, mediaIDs: ["only"])
-        vDel.setCaret(global: groups(vDel)[0].textStart); vDel.performDeleteBackward()
+        vDel.setCaret(global: region(vDel, .caption(groups(vDel)[0].id))!.globalStart); vDel.performDeleteBackward()
         XCTAssertTrue(groups(vDel).isEmpty)
 
         let vm = seeded()
@@ -103,7 +106,7 @@ final class CanvasMediaGroupTests: AppKitTestCase {
         pressReturn(v, shift: true)
         XCTAssertEqual(v.boxes.count, before + 1)
         guard let g = groups(v).first, let gi = v.boxes.firstIndex(where: { $0.id == g.id }) else { return XCTFail() }
-        XCTAssertTrue(v.boxes[gi + 1] is BlockBox)
-        XCTAssertEqual(v.head, v.boxes[gi + 1].textStart)
+        XCTAssertTrue(v.allLeafRegions().last?.ref == .paragraph(v.boxes[gi + 1].id))
+        XCTAssertEqual(v.head, v.boxes[gi + 1].start)
     }
 }

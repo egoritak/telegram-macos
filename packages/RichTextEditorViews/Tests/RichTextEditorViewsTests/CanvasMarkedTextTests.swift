@@ -66,17 +66,27 @@ final class CanvasMarkedTextTests: AppKitTestCase {
         commit("你好", in: view, gives: "before 你好after")
     }
 
+    func testUnchangedMediaSpoilerKeepsTheLiveComposition() {
+        let photo = MediaBlock(id: BlockID("m"), kind: .image, mediaID: "photo")
+        let view = makeCanvas([.core(para("body")), .media(photo)])
+        view.setCaret(global: view.firstRenderableGlobal())
+        mark("ni", in: view)
+        view.setMediaSpoiler(blockID: photo.id, tileIndex: nil, spoiler: false)
+        XCTAssertEqual(view.view.markedRange(), NSRange(location: view.firstRenderableGlobal(), length: 2))
+        commit("你", in: view, gives: "你")
+    }
+
     func testRepeatedDraftAppearanceKeepsLiveCompositionAndSelection() {
         let view = canvas("ab")
         view.editorAppearance = EditorAppearance { $0.linkColor = .purple; $0.codeAccent = .blue }
         let start = view.firstRenderableGlobal() + 1
         view.setCaret(global: start)
         mark("ni", in: view, selection: NSRange(location: 1, length: 1))
-        let block = view.boxes[0]
+        let block = view.allLeafRegions()[0].layout
 
         view.editorAppearance = EditorAppearance { $0.linkColor = .purple; $0.codeAccent = .blue }
 
-        XCTAssertTrue(view.boxes[0] === block)
+        XCTAssertTrue(view.allLeafRegions()[0].layout === block)
         XCTAssertEqual(view.view.markedRange(), NSRange(location: start, length: 2))
         XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 1, length: 1))
         commit("你", in: view, gives: "a你b")
@@ -86,7 +96,7 @@ final class CanvasMarkedTextTests: AppKitTestCase {
     func testChangedAppearanceRecolorsTheDraftWithoutMovingTheSelection() {
         let (view, start) = selected("ab", from: 2, to: 0)
         view.editorAppearance = EditorAppearance { $0.defaultForeground = .purple }
-        let text = view.boxes[0].textLayout?.attributedString
+        let text = view.allLeafRegions().first?.layout.attributedString
         XCTAssertEqual(PlatformColor.attribute(text?.attribute(.foregroundColor, at: 0, effectiveRange: nil)), .purple)
         XCTAssertEqual(view.anchor, start + 2)
         XCTAssertEqual(view.head, start)
@@ -107,9 +117,9 @@ final class CanvasMarkedTextTests: AppKitTestCase {
         commit("你好", in: view, gives: "a你好b")
         XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 2, length: 0))
         XCTAssertFalse(view.hasMarkedText())
-        let paragraph = view.boxes[0] as! BlockBox
+        let paragraph = view.allLeafRegions()[0]
         XCTAssertEqual(PlatformColor.attribute(paragraph.layout.attributedString.attribute(.foregroundColor, at: 1, effectiveRange: nil)), .purple)
-        XCTAssertEqual(paragraph.currentParagraph().runs.first { $0.text == "你好" }?.attributes.bold, true)
+        XCTAssertEqual(view.currentParagraphs()[0].runs.first { $0.text == "你好" }?.attributes.bold, true)
     }
 
     func testCancellingAfterAppearanceChangeRestoresOriginalSelection() {
@@ -122,7 +132,7 @@ final class CanvasMarkedTextTests: AppKitTestCase {
         XCTAssertEqual(view.anchor, start + 4)
         XCTAssertEqual(view.head, start + 1)
         XCTAssertFalse(view.hasMarkedText())
-        XCTAssertEqual(PlatformColor.attribute(view.boxes[0].textLayout?.attributedString.attribute(.foregroundColor, at: 1, effectiveRange: nil)), .purple)
+        XCTAssertEqual(PlatformColor.attribute(view.allLeafRegions().first?.layout.attributedString.attribute(.foregroundColor, at: 1, effectiveRange: nil)), .purple)
     }
 
     func testDeleteCommandEndsComposition() {
@@ -230,38 +240,42 @@ final class CanvasMarkedTextTests: AppKitTestCase {
 
     func testUndoRedoDoesNotRestoreIntermediateAccents() {
         let view = canvas("prefix ")
-        let manager = withUndo(view, byEvent: false) { mark("˜", in: view) }
+        mark("˜", in: view)
         mark("n", in: view)
         commit("ñ", in: view, gives: "prefix ñ")
-        manager.undo()
+        XCTAssertTrue(view.performCommand("undo:"))
         assertSettled(view, "prefix ")
-        XCTAssertFalse(manager.canUndo)
-        manager.redo()
+        XCTAssertEqual(view.allowsCommand(named: "undo:"), false)
+        XCTAssertTrue(view.performCommand("redo:"))
         assertSettled(view, "prefix ñ")
     }
 
     func testUndoDuringCompositionClearsMarkedState() {
         let view = canvas()
-        let manager = withUndo(view, byEvent: false) { mark("¨", in: view) }
-        manager.undo()
+        mark("¨", in: view)
+        XCTAssertTrue(view.performCommand("undo:"))
         assertSettled(view, "")
-        edit(manager) { view.view.insertText("a", replacementRange: unspecifiedRange) }
+        view.view.insertText("a", replacementRange: unspecifiedRange)
         XCTAssertEqual(text(view), "a")
     }
 
     func testUndoCompositionRestoresDirectionOfReplacedSelection() {
-        let (view, start) = selected("abcdef", from: 5, to: 1)
-        let manager = withUndo(view, byEvent: false) { mark("n", in: view) }
-        mark("ni", in: view)
-        commit("你", in: view, gives: "a你f")
-        manager.undo()
-        XCTAssertEqual(text(view), "abcdef")
-        XCTAssertEqual(view.anchor, start + 5)
-        XCTAssertEqual(view.head, start + 1)
-        XCTAssertFalse(manager.canUndo)
-        manager.redo()
-        XCTAssertEqual(text(view), "a你f")
-        XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 2, length: 0))
+        for (original, expected, direct) in [("abcdef", "a你f", false), ("אבגדהו", "א你ו", true)] {
+            let (view, start) = selected(original, from: 5, to: 1)
+            mark("n", in: view)
+            mark("ni", in: view)
+            if direct { view.commitText("你") }
+            else { view.view.insertText("你", replacementRange: unspecifiedRange) }
+            assertSettled(view, expected)
+            XCTAssertTrue(view.performCommand("undo:"))
+            assertSettled(view, original)
+            XCTAssertEqual(view.anchor, start + 5)
+            XCTAssertEqual(view.head, start + 1)
+            XCTAssertEqual(view.allowsCommand(named: "undo:"), false)
+            XCTAssertTrue(view.performCommand("redo:"))
+            assertSettled(view, expected)
+            XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 2, length: 0))
+        }
     }
 
     func testUndoDirectReplacementRestoresOriginalCaretAndSelection() {
@@ -272,14 +286,14 @@ final class CanvasMarkedTextTests: AppKitTestCase {
             if reversedSelection {
                 view.selectedGlobalRange = (end, start + 4)
             }
-            let manager = withUndo(view, byEvent: false) { view.view.insertText("the", replacementRange: NSRange(location: start, length: 3)) }
+            view.view.insertText("the", replacementRange: NSRange(location: start, length: 3))
             XCTAssertEqual(text(view), "the word")
             XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 3, length: 0))
-            manager.undo()
+            XCTAssertTrue(view.performCommand("undo:"))
             XCTAssertEqual(text(view), "teh word")
             XCTAssertEqual(view.anchor, end)
             XCTAssertEqual(view.head, reversedSelection ? start + 4 : end)
-            manager.redo()
+            XCTAssertTrue(view.performCommand("redo:"))
             XCTAssertEqual(text(view), "the word")
             XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 3, length: 0))
         }
@@ -288,9 +302,9 @@ final class CanvasMarkedTextTests: AppKitTestCase {
     func testUndoMarkedReplacementRestoresCaretOutsideReplacement() {
         let view = canvas("a word")
         let end = view.head
-        let manager = withUndo(view, byEvent: false) { mark("a", in: view, replacement: NSRange(location: view.firstRenderableGlobal(), length: 1)) }
+        mark("a", in: view, replacement: NSRange(location: view.firstRenderableGlobal(), length: 1))
         commit("á", in: view, gives: "á word")
-        manager.undo()
+        XCTAssertTrue(view.performCommand("undo:"))
         XCTAssertEqual(text(view), "a word")
         XCTAssertEqual(view.view.selectedRange(), NSRange(location: end, length: 0))
         XCTAssertFalse(view.hasMarkedText())
@@ -324,7 +338,7 @@ final class CanvasMarkedTextTests: AppKitTestCase {
         mark("˜", in: view)
         mark("n", in: view)
         view.view.insertText("ñ", replacementRange: unspecifiedRange)
-        let paragraph = (view.boxes[0] as! BlockBox).currentParagraph()
+        let paragraph = view.currentParagraphs()[0]
         XCTAssertEqual(paragraph.runs.map(\.text).joined(), "ñ")
         XCTAssertTrue(paragraph.runs.allSatisfy { $0.attributes.bold })
     }
@@ -335,7 +349,7 @@ final class CanvasMarkedTextTests: AppKitTestCase {
         view.moveCaretToEnd()
         mark("¨", in: view)
         view.view.insertText("ö", replacementRange: unspecifiedRange)
-        let paragraph = (view.boxes[0] as! BlockBox).currentParagraph()
+        let paragraph = view.currentParagraphs()[0]
         XCTAssertEqual(paragraph.runs.map(\.text).joined(), "bold ö")
         XCTAssertTrue(paragraph.runs.allSatisfy { $0.attributes.bold })
     }
@@ -343,13 +357,13 @@ final class CanvasMarkedTextTests: AppKitTestCase {
     func testCompositionInsertsAtMediaGap() {
         let view = canvas()
         view.insertMediaBlock(kind: .image, mediaID: "image")
-        let image = view.boxes.first { $0 is MediaBlockBox }!
-        view.setCaret(global: image.nodeStart)
+        let image = view.boxes.first { if case .media = view.root.media[$0.id] { return true }; return false }!
+        view.setCaret(global: image.start)
         mark("˜", in: view)
         let range = view.view.markedRange()
         XCTAssertEqual(view.text(inGlobalRange: range.location, NSMaxRange(range)), "˜")
         commit("ñ", in: view, gives: "ñ")
-        XCTAssertNotNil(view.boxes.first { $0 is MediaBlockBox })
+        XCTAssertNotNil(view.boxes.first { if case .media = view.root.media[$0.id] { return true }; return false })
     }
 
     func testCompositionInsideTableCellKeepsOtherCell() {

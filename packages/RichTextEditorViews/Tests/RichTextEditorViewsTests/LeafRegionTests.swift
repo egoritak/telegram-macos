@@ -25,27 +25,41 @@ final class LeafRegionTests: AppKitTestCase {
             .core(.buttonRow(ButtonRowBlock(id: BlockID("last"), buttons: [button])))
         ], width: 400)
         func checkPositions() throws {
-            let boxes = view.boxes
-            let quote = try XCTUnwrap(boxes[3] as? BlockQuoteBox)
-            let rows = (boxes + quote.children.boxes).compactMap { $0 as? ButtonRowBox }
-            XCTAssertEqual(rows.count, 3)
+            let editor = try XCTUnwrap(view.editor)
+            let boxes = view.boxes.filter { view.order.contains($0.id) }
+            let quote = try XCTUnwrap(region(view, .paragraph(BlockID("child"))))
+            let inside = try XCTUnwrap(region(view, .paragraph(BlockID("inside"))))
+            let rows = view.boxes.filter { if case .buttons = $0.content { return true }; return false }
+            XCTAssertEqual(rows.map(\.id), ["empty", "nested", "last"].map(BlockID.init))
+            let gap = view.mediaArea(BlockID("photo"))
+            let texts = boxes.map { block in view.root.regions([block]).first { if case .codeLanguage = $0.ref { return false }; return true } }
             for pos in -1 ... view.documentSize + 1 {
-                let i = boxes.firstIndex { pos <= $0.textStart + $0.textLength } ?? boxes.count - 1
-                let hit = try XCTUnwrap(view.resolveBox(at: pos))
-                XCTAssertEqual(hit.index, i)
-                XCTAssertTrue(hit.box === boxes[i])
-                XCTAssertEqual(hit.local, max(0, min(pos - boxes[i].textStart, boxes[i].textLength)))
-                XCTAssertEqual(view.isGapPosition(pos), pos == boxes[1].nodeStart)
-                XCTAssertEqual(view.imageBox(atGap: pos)?.index, pos == boxes[1].nodeStart ? 1 : nil)
-                XCTAssertTrue(view.imageBox(atGap: pos)?.box === (pos == boxes[1].nodeStart ? boxes[1] : nil))
+                let i = boxes.indices.first { pos <= (texts[$0]?.globalStart ?? boxes[$0].start) + (texts[$0]?.length ?? 0) } ?? boxes.count - 1
+                let hit = try XCTUnwrap(editor.box(at: pos) ?? nil)
+                XCTAssertEqual(hit.block, i)
+                XCTAssertEqual(view.order[hit.block], boxes[i].id)
+                XCTAssertEqual(hit.index, max(0, min(pos - (texts[i]?.globalStart ?? boxes[i].start), texts[i]?.length ?? 0)))
+                let caret = view.caretRect(forGlobal: pos)
+                let overImage = caret.height == gap.height && caret.minY == gap.minY
+                XCTAssertEqual(overImage, pos == boxes[1].start)
+                XCTAssertEqual(overImage ? hit.block : nil, pos == boxes[1].start ? 1 : nil)
+                XCTAssertEqual(overImage ? view.order[hit.block] : nil, pos == boxes[1].start ? BlockID("photo") : nil)
                 let contains = { (r: LeafTextRegion) in pos >= r.globalStart && pos <= r.globalStart + r.length }
-                XCTAssertEqual(view.isInsideBlockQuote(pos), quote.leafRegions().contains(where: contains))
-                XCTAssertEqual(view.isInsideTable(pos), boxes[5].leafRegions().contains(where: contains))
-                let pill = rows.first { pos > $0.nodeStart && pos < $0.nodeStart + $0.nodeSize - 1 }
-                let edge = rows.first { pos == $0.nodeStart || pos == $0.nodeStart + $0.nodeSize - 1 }
-                XCTAssertTrue(view.buttonRow(containing: pos) === (edge ?? pill))
-                XCTAssertTrue(view.buttonRowPill(at: pos)?.box === pill)
-                XCTAssertEqual(view.buttonRowPill(at: pos)?.index, pill.map { pos - $0.nodeStart - 1 })
+                XCTAssertEqual(view.leafRegion(containingGlobal: pos)?.region.ref == quote.ref, contains(quote))
+                XCTAssertEqual(view.activeTable(at: pos)?.box.id, contains(inside) ? BlockID("t") : nil)
+                let row = rows.first { pos >= $0.start && pos < $0.start + $0.size }
+                if let row, case let .buttons(pills, _) = row.content {
+                    let index = pos - row.start - 1
+                    XCTAssertTrue(row.frame.intersects(caret))
+                    guard pills.indices.contains(index) else { XCTAssertEqual(caret.minX, row.frame.minX); continue }
+                    let pill = pills[index], point = row.at(CGPoint(x: pill.midX, y: pill.midY))
+                    let pressed = try XCTUnwrap(editor.buttonRowPill(at: point) ?? nil)
+                    XCTAssertEqual(rows[pressed.block].id, row.id)
+                    XCTAssertEqual(pressed.index, index)
+                    XCTAssertEqual(view.closestGlobalPosition(to: point), pos)
+                } else {
+                    XCTAssertFalse(rows.contains { $0.frame.intersects(caret) })
+                }
             }
         }
         try checkPositions()
@@ -70,10 +84,10 @@ final class LeafRegionTests: AppKitTestCase {
                 let hit = view.leafRegion(containingGlobal: position)
                 XCTAssertEqual(hit?.region.ref, expected?.ref)
                 XCTAssertEqual(hit?.local, expected.map { position - $0.globalStart })
-                if let expected, case .paragraph = expected.ref {
-                    let stack = view.activeStack(at: position)
-                    XCTAssertEqual(stack?.box.textStart, expected.globalStart)
-                    XCTAssertEqual(stack?.local, position - expected.globalStart)
+                if let expected, case .paragraph(let id) = expected.ref {
+                    let placed = view.boxes.first { $0.id == id }
+                    XCTAssertEqual(placed?.start, expected.globalStart)
+                    XCTAssertEqual(placed.map { position - $0.start }, position - expected.globalStart)
                 }
             }
         }
@@ -88,10 +102,7 @@ final class LeafRegionTests: AppKitTestCase {
 
     func test_paragraphBox_yieldsOneLeafRegion_atItsTextSpan() {
         let p = ParagraphBlock(id: BlockID("p"), runs: [TextRun(text: "Hello")])
-        let box = BlockBox(paragraph: p, mapper: AttributedStringMapper(), width: 300)
-        box.nodeStart = 1
-        box.frame = CGRect(x: 0, y: 0, width: 300, height: 40)
-        let regions = box.leafRegions()
+        let regions = makeCanvas([.paragraph(p)], width: 300).allLeafRegions()
         XCTAssertEqual(regions.count, 1)
         XCTAssertEqual(regions[0].globalStart, 1)
         XCTAssertEqual(regions[0].length, 5)
@@ -101,10 +112,8 @@ final class LeafRegionTests: AppKitTestCase {
     func test_mediaBox_yieldsOneCaptionRegion_atNodeStartPlus2() {
         let img = RichTextEditorViews.MediaBlock(id: BlockID("i"), kind: .image, mediaID: "x",
                              caption: [TextRun(text: "Cap")])
-        let box = MediaBlockBox(media: img, mapper: AttributedStringMapper(), width: 300)
-        box.nodeStart = 5
-        box.frame = CGRect(x: 0, y: 0, width: 300, height: 60)
-        let regions = box.leafRegions()
+        let canvas = makeCanvas([.core(para("a", "ab")), .media(img)], width: 300)
+        let regions = canvas.root.regions([canvas.boxes[1]])
         XCTAssertEqual(regions.count, 1)
         XCTAssertEqual(regions[0].globalStart, 7)
         XCTAssertEqual(regions[0].ref, .caption(BlockID("i")))

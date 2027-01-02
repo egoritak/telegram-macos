@@ -8,17 +8,24 @@ struct EditorQuoteTests {
     func blockChangesKeepTheCaretAndTheSelectionInTheText(blocks: [String], selection: (Int, Int)) {
         guard #available(macOS 12, *) else { return }
         let quote = DocumentCanvasSession.wrapInBlockQuote, code = DocumentCanvasSession.makeCodeBlock, pull = DocumentCanvasSession.makePullQuote
-        for changes in [[quote], [code], [pull], [quote, DocumentCanvasSession.unwrapBlockQuoteLevel], [code, code], [pull, pull]] {
+        for (changes, returnToText) in [([quote], false), ([code], false), ([pull], false), ([quote, quote], true), ([code, code], false), ([pull, pull], false)] {
             let canvas = makeCanvas(blocks.enumerated().map { para("\($0.offset)", $0.element) } + [para("end", "Next")])
-            func position(_ offset: Int) -> Int { blocks.count == 2 && offset > 13 ? canvas.boxes[1].textStart + offset - 14 : canvas.boxes[0].textStart + offset }
+            func position(_ offset: Int) -> Int { blocks.count == 2 && offset > 13 ? canvas.boxes[1].start + offset - 14 : canvas.boxes[0].start + offset }
             canvas.selectedGlobalRange = (position(selection.0), position(selection.1))
             let selected = canvas.selectedText().filter { $0 != "\n" }
             for change in changes {
-                let before = canvas.selectedGlobalRange, undo = withUndo(canvas) { change(canvas)() }
-                undo.undo()
+                let before = canvas.selectedGlobalRange
+                change(canvas)()
+                #expect(canvas.performCommand("undo:"))
                 #expect(canvas.selectedGlobalRange == before)
-                undo.redo()
+                #expect(canvas.selectedText().filter { $0 != "\n" } == selected)
+                #expect(canvas.performCommand("redo:"))
                 #expect(canvas.selectedText().filter { $0 != "\n" } == selected && (canvas.anchor < canvas.head) == (selection.0 < selection.1))
+            }
+            if returnToText {
+                for _ in changes { #expect(canvas.performCommand("undo:")) }
+                #expect(canvas.selectedGlobalRange == (position(selection.0), position(selection.1)))
+                #expect(canvas.selectedText().filter { $0 != "\n" } == selected)
             }
             guard selected.isEmpty else { continue }
             canvas.commitText("|")
@@ -28,19 +35,41 @@ struct EditorQuoteTests {
         }
     }
 
+    @Test(arguments: ["", "first 😀 line\nsecond line"])
+    func backspaceUnwrapsOnlyParagraphAtItsStart(text: String) throws {
+        guard #available(macOS 12, *) else { return }
+        let quote = Block.blockQuote(BlockQuote(id: BlockID("q"), children: [para("p", text)]))
+        let canvas = makeCanvas([quote, para("end", "Next")])
+        let start = try #require(region(canvas, .paragraph(BlockID("p")))).globalStart
+        canvas.setCaret(global: start)
+        canvas.performDeleteBackward()
+        #expect(canvas.currentParagraphs().map(\.text) == [text, "Next"])
+        #expect(canvas.selectedGlobalRange == (start - 1, start - 1))
+        #expect(canvas.performCommand("undo:"))
+        #expect(canvas.currentBlocks().first == quote && canvas.selectedGlobalRange == (start, start))
+        #expect(canvas.performCommand("redo:"))
+        #expect(canvas.currentParagraphs().map(\.text) == [text, "Next"] && canvas.selectedGlobalRange == (start - 1, start - 1))
+    }
+
     @Test func typingLaysAQuoteOutOnceAndOnlyForItsOwnText() throws {
         guard #available(macOS 12, *) else { return }
         let content = BlockQuote(id: BlockID("q"), children: [para("b", "Two"), para("c", "Three")], collapsed: false)
         let canvas = makeCanvas([para("a", "One"), .blockQuote(content), para("d", "Next")])
-        let quote = try #require(canvas.boxes[1] as? BlockQuoteBox), marked = quote.children.boxes[1], place = marked.frame
-        for (edited, isInQuote) in [(canvas.boxes[0], false), (canvas.boxes[2], false), (quote.children.boxes[0], true), (marked, true)] {
-            marked.frame = .zero
-            canvas.setCaret(global: edited.textStart)
+        let marked = try #require(region(canvas, .paragraph(BlockID("c"))))
+        let width = marked.layout.flow.width
+        #expect(width > 1)
+        for id in ["a", "d", "b", "c"] {
+            let edited = try #require(region(canvas, .paragraph(BlockID(id))))
+            marked.layout.setWidth(1)
+            canvas.setCaret(global: edited.globalStart)
             canvas.commitText("x")
-            #expect(marked.frame == (isInQuote ? place : .zero))
-            marked.frame = .zero
+            #expect(marked.layout.flow.width == (id == "c" ? width : 1))
+            marked.layout.setWidth(1)
             canvas.layoutSubtreeIfNeeded()
-            #expect(marked.frame == .zero)
+            #expect(marked.layout.flow.width == 1)
         }
+        canvas.frame.size.width += 100
+        canvas.layoutSubtreeIfNeeded()
+        #expect(marked.layout.flow.width == width + 100)
     }
 }

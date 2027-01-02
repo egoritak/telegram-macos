@@ -22,7 +22,7 @@ final class CanvasAccessibilityTests: AppKitTestCase {
             let v = canvas([first, second])
             let range = NSRange(location: first.utf16.count + 1, length: second.utf16.count)
             v.view.setAccessibilitySelectedTextRange(range)
-            XCTAssertEqual(v.view.selectedRange(), NSRange(location: v.boxes[1].textStart, length: second.utf16.count))
+            XCTAssertEqual(v.view.selectedRange(), NSRange(location: v.boxes[1].start, length: second.utf16.count))
             XCTAssertEqual(v.view.accessibilitySelectedTextRange(), range)
             XCTAssertEqual(v.view.accessibilitySelectedText(), second)
             XCTAssertEqual(v.view.accessibilityInsertionPointLineNumber(), 1)

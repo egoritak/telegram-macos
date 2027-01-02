@@ -19,7 +19,7 @@ final class CanvasChecklistTests: AppKitTestCase {
 
     func test_tapInsideCheckbox_resolvesChecklistBox() throws {
         let v = seeded()
-        v.setCaret(global: v.boxes[0].textStart + 2)
+        v.setCaret(global: v.boxes[0].start + 2)
         v.setList(.checklist)
         let area = try XCTUnwrap(v.decorationFrame("hit", of: v.boxes[0]))
         XCTAssertEqual(area.width, StyleSheet.checkboxSize + 8, "the box and 4 points around it take the click")

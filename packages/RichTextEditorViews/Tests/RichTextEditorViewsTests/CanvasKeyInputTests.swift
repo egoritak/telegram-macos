@@ -40,7 +40,7 @@ final class CanvasKeyInputTests: AppKitTestCase {
                 canvas.onReturnKey = { XCTFail("Handled keys must not reach insertNewline"); return true }
                 pressReturn(canvas, keyCode: code, shift: shift, in: win)
                 XCTAssertEqual(canvas.currentParagraphs().map(\.list?.marker), [.bullet, shift ? nil : .bullet])
-                XCTAssertEqual(canvas.head, canvas.boxes.last?.textStart)
+                XCTAssertEqual(canvas.head, canvas.boxes.last?.start)
             }
         }
     }

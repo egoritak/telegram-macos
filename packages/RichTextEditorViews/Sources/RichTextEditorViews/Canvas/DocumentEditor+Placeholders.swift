@@ -34,16 +34,20 @@ extension DocumentEditor {
     }
 
     func placeholderDraws(in dirtyRect: NSRect? = nil, forAccessibility: Bool = false) -> [PlaceholderDraw] {
-        let visible = dirtyRect.map { root.visibleRange(in: $0) } ?? boxes.indices
-        let facts = boxes[visible].compactMap { box -> PlaceholderFacts? in
-            if let paragraph = box as? BlockBox {
-                return .init(kind: "paragraph", style: paragraph.style.rawValue, length: paragraph.layout.length,
-                             list: paragraph.listMembership?.marker.rawValue, alignment: paragraph.paragraphAttributes.alignment.rawValue,
-                             firstLineIndent: paragraph.paragraphAttributes.firstLineIndent, start: paragraph.textStart, x: box.frame.minX, y: box.frame.minY, insetY: paragraph.topInset)
+        let visible = dirtyRect.flatMap { editor?.visibleBlocks(top: $0.minY, bottom: $0.maxY) } ?? order.indices
+        let ids = Set(order[visible])
+        let facts = boxes.compactMap { box -> PlaceholderFacts? in
+            guard ids.contains(box.id), let text = root.fields[.init(id: box.id, field: .text)] else { return nil }
+            switch box.content {
+            case .paragraph(let inset, _, _):
+                return .init(kind: "paragraph", style: text.style.rawValue, length: text.layout.length,
+                             list: text.list?.marker.rawValue, alignment: text.paragraph.alignment.rawValue,
+                             firstLineIndent: text.paragraph.firstLineIndent, start: box.start, x: box.frame.minX, y: box.frame.minY, insetY: inset)
+            case .media(let area, let caption, _):
+                return .init(kind: "caption", length: text.layout.length, x: box.frame.minX, y: box.frame.minY,
+                             insetY: area.minY, mediaHeight: area.height, gap: caption.y - area.maxY)
+            default: return nil
             }
-            guard let media = box as? CaptionedMediaBlock else { return nil }
-            return .init(kind: "caption", length: media.caption.length, x: box.frame.minX, y: box.frame.minY,
-                         insetY: type(of: media).verticalInset, mediaHeight: media.mediaAreaHeight, gap: type(of: media).captionGap)
         }
         return RichEditorLoom.evaluate("rich.editor.placeholder", "plan", [facts, anchor, head, forAccessibility], output: "draws") ?? []
     }

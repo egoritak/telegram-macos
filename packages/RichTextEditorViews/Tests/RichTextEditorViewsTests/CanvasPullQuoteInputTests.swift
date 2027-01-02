@@ -6,13 +6,13 @@ import RichTextEditorCore
 
 @available(macOS 12, *)
 final class CanvasPullQuoteInputTests: AppKitTestCase {
-    private func canvas(body: String = "Quote", author: String = "", underlineAuthor: Bool = false, host: Bool = false) -> (DocumentCanvasSession, PullQuoteBox) {
+    private func canvas(body: String = "Quote", author: String = "", underlineAuthor: Bool = false, host: Bool = false) -> (DocumentCanvasSession, LeafTextRegion) {
         let aAttrs = underlineAuthor ? CharacterAttributes(underline: true) : CharacterAttributes()
         let q = PullQuote(id: BlockID("q"),
                           runs: body.isEmpty ? [] : [TextRun(text: body)],
                           author: author.isEmpty ? [] : [TextRun(text: author, attributes: aAttrs)])
         let c = makeCanvas([.pullQuote(q)], width: 400, host: host)
-        return (c, c.boxes[0] as! PullQuoteBox)
+        return (c, region(c, .pullQuote(q.id))!)
     }
 
     private func currentQuote(_ c: DocumentCanvasSession) throws -> PullQuote {
@@ -21,73 +21,74 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
 
     func test_emptyPullQuote_caretStyleAndBackspace() throws {
         let v = makeCanvas([para("a")], width: 400, host: true)
-        v.setCaret(global: v.boxes[0].textStart)
+        v.setCaret(global: v.boxes[0].start)
         v.makePullQuote()
         v.layoutSubtreeIfNeeded()
-        let pq = try XCTUnwrap(v.boxes[0] as? PullQuoteBox)
-        XCTAssertEqual(v.caretRect(forGlobal: v.head).minX, pq.frame.midX, accuracy: 1)
-        XCTAssertFalse(pq.shouldShowAuthor)
-        XCTAssertEqual(pq.nodeSize, pq.textLength + 2)
+        let pq = try XCTUnwrap(region(v, .pullQuote(v.boxes[0].id)))
+        XCTAssertEqual(v.caretRect(forGlobal: v.head).minX, v.boxes[0].frame.midX, accuracy: 1)
+        XCTAssertNil(region(v, .quoteAuthor(v.boxes[0].id)))
+        XCTAssertEqual(v.boxes[0].size, pq.length + 2)
 
         v.view.insertText("q", replacementRange: NSRange(location: NSNotFound, length: 0))
         let attrs = pq.layout.attributedString.attributes(at: 0, effectiveRange: nil)
         XCTAssertEqual(pq.layout.attributedString.string, "q")
         XCTAssertTrue(LoomFont.attribute(attrs[.font])?.isItalic == true)
-        XCTAssertEqual(shownParagraph(attrs[.paragraphStyle], pq.mapper.styleSheet.paragraphStyle(for: .pullQuote, attributes: .default))?.alignment, .center)
+        XCTAssertEqual(shownParagraph(attrs[.paragraphStyle], v.mapper.styleSheet.paragraphStyle(for: .pullQuote, attributes: .default))?.alignment, .center)
 
         let v2 = makeCanvas([para("a")], width: 400, host: true)
-        v2.setCaret(global: v2.boxes[0].textStart)
+        v2.setCaret(global: v2.boxes[0].start)
         v2.makePullQuote()
         v2.performDeleteBackward()
         XCTAssertEqual(v2.boxes.count, 1)
-        let p = try XCTUnwrap(v2.boxes[0] as? BlockBox)
-        XCTAssertEqual(p.textLength, 0)
+        let p = try XCTUnwrap(v2.currentParagraphs().first)
+        XCTAssertEqual(p.text.utf16.count, 0)
         XCTAssertEqual(p.style, .body)
     }
 
     func test_authorRenderingRegionsHitTestTypingAndBackspace() throws {
         let (v, pq) = canvas(body: "Few understood", author: "Ada", host: true)
-        guard case let .pullQuote(model) = pq.currentBlock(), let a = model.author.first else { return XCTFail() }
+        let a = try XCTUnwrap(currentQuote(v).author.first)
         XCTAssertEqual(a.text, "Ada")
         XCTAssertFalse(a.attributes.bold || a.attributes.italic || a.attributes.foreground != nil)
 
-        let attrs = pq.authorLayout.attributedString.attributes(at: 0, effectiveRange: nil)
+        let author = try XCTUnwrap(region(v, .quoteAuthor(BlockID("q"))))
+        let attrs = author.layout.attributedString.attributes(at: 0, effectiveRange: nil)
         let font = LoomFont.attribute(attrs[.font])
         XCTAssertTrue(font?.isBold == true)
         XCTAssertTrue(font?.isItalic == true)
-        XCTAssertEqual(shownParagraph(attrs[.paragraphStyle], pq.mapper.styleSheet.paragraphStyle(for: .caption, attributes: ParagraphAttributes(alignment: .center)))?.alignment, .center)
+        XCTAssertEqual(shownParagraph(attrs[.paragraphStyle], v.mapper.styleSheet.paragraphStyle(for: .caption, attributes: ParagraphAttributes(alignment: .center)))?.alignment, .center)
 
         let authorRegions = v.allLeafRegions().filter { if case .quoteAuthor = $0.ref { return true }; return false }
         XCTAssertEqual(authorRegions.count, 1)
-        XCTAssertEqual(authorRegions.first?.globalStart, pq.authorRegionStart)
+        XCTAssertEqual(authorRegions.first?.globalStart, pq.globalStart + pq.length + 2)
         XCTAssertEqual(authorRegions.first?.length, 3)
-        XCTAssertEqual(pq.nodeSize, pq.textLength + pq.authorLength + 4)
+        XCTAssertEqual(v.boxes[0].size, pq.length + author.length + 4)
 
-        let pos = pq.closestPosition(toCanvasPoint: CGPoint(x: pq.authorOrigin.x + 2, y: pq.authorOrigin.y + 2))
-        XCTAssertGreaterThanOrEqual(pos, pq.authorRegionStart)
+        let pos = v.closestGlobalPosition(to: CGPoint(x: author.canvasOrigin.x + 2, y: author.canvasOrigin.y + 2))
+        XCTAssertGreaterThanOrEqual(pos, author.globalStart)
         XCTAssertEqual(v.leafRegion(containingGlobal: pos)?.region.ref, .quoteAuthor(BlockID("q")))
 
-        v.setCaret(global: pq.authorRegionStart + 1)
-        XCTAssertEqual(v.caretRect(forGlobal: v.head), pq.authorLayout.caretRect(atOffset: 1).offsetBy(dx: pq.authorOrigin.x, dy: pq.authorOrigin.y))
+        v.setCaret(global: author.globalStart + 1)
+        XCTAssertEqual(v.caretRect(forGlobal: v.head), author.layout.caretRect(atOffset: 1).offsetBy(dx: author.canvasOrigin.x, dy: author.canvasOrigin.y))
 
-        v.setCaret(global: pq.authorRegionStart + 3)
+        v.setCaret(global: author.globalStart + 3)
         v.performDeleteBackward()
-        XCTAssertEqual(pq.authorLayout.attributedString.string, "Ad")
+        XCTAssertEqual(author.layout.attributedString.string, "Ad")
         XCTAssertEqual(pq.layout.attributedString.string, "Few understood")
-        v.setCaret(global: pq.authorRegionStart)
+        v.setCaret(global: author.globalStart)
         v.performDeleteBackward()
-        XCTAssertEqual(pq.authorLayout.attributedString.string, "Ad")
+        XCTAssertEqual(author.layout.attributedString.string, "Ad")
 
         let (vEmpty, pqEmpty) = canvas(body: "Quote", author: "", host: true)
-        XCTAssertTrue(pqEmpty.shouldShowAuthor)
-        vEmpty.setCaret(global: pqEmpty.authorRegionStart)
+        let emptyAuthor = try XCTUnwrap(region(vEmpty, .quoteAuthor(BlockID("q"))))
+        vEmpty.setCaret(global: emptyAuthor.globalStart)
         let caret = vEmpty.caretRect(forGlobal: vEmpty.head)
-        XCTAssertEqual(caret.minX, pqEmpty.frame.midX, accuracy: 0.5)
-        XCTAssertEqual(caret.minY, pqEmpty.authorOrigin.y, accuracy: 0.5)
+        XCTAssertEqual(caret.minX, vEmpty.boxes[0].frame.midX, accuracy: 0.5)
+        XCTAssertEqual(caret.minY, emptyAuthor.canvasOrigin.y, accuracy: 0.5)
         XCTAssertGreaterThan(caret.height, 0)
-        XCTAssertNil(vEmpty.activeStack(at: vEmpty.head))
+        XCTAssertEqual(vEmpty.leafRegion(containingGlobal: vEmpty.head)?.region.ref, .quoteAuthor(BlockID("q")))
         vEmpty.view.insertText("Ada", replacementRange: NSRange(location: NSNotFound, length: 0))
-        XCTAssertEqual(pqEmpty.authorLayout.attributedString.string, "Ada")
+        XCTAssertEqual(emptyAuthor.layout.attributedString.string, "Ada")
         XCTAssertEqual(pqEmpty.layout.attributedString.string, "Quote")
     }
 
@@ -97,32 +98,30 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
             para("p", "middle"),
             .pullQuote(PullQuote(id: BlockID("q2"), runs: [TextRun(text: "Second")], author: [TextRun(text: "Grace")]))
         ], width: 400)
-        let first = try XCTUnwrap(view.boxes[0] as? PullQuoteBox)
-        let last = try XCTUnwrap(view.boxes[2] as? PullQuoteBox)
-        let start = first.authorRegionStart + 1, end = last.authorRegionStart + 2
+        let first = try XCTUnwrap(region(view, .quoteAuthor(BlockID("q1"))))
+        let last = try XCTUnwrap(region(view, .quoteAuthor(BlockID("q2"))))
+        let start = first.globalStart + 1, end = last.globalStart + 2
         view.selectedGlobalRange = (end, start)
         let original = view.currentModelBlocks()
-        let undo = withUndo(view) {
-            view.view.insertText("😀", replacementRange: NSRange(location: NSNotFound, length: 0))
-        }
-        XCTAssertEqual(first.layout.attributedString.string, "First")
-        XCTAssertEqual(first.authorLayout.attributedString.string, "A😀")
-        XCTAssertEqual(view.boxes[1].textLength, 0)
-        XCTAssertEqual(last.layout.attributedString.string, "")
-        XCTAssertEqual(last.authorLayout.attributedString.string, "ace")
+        view.view.insertText("😀", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(region(view, .pullQuote(BlockID("q1")))?.layout.attributedString.string, "First")
+        XCTAssertEqual(region(view, first.ref)?.layout.attributedString.string, "A😀")
+        XCTAssertEqual(region(view, .paragraph(BlockID("p")))?.length, 0)
+        XCTAssertEqual(region(view, .pullQuote(BlockID("q2")))?.layout.attributedString.string, "")
+        XCTAssertEqual(region(view, last.ref)?.layout.attributedString.string, "ace")
         XCTAssertEqual(view.view.selectedRange(), NSMakeRange(start + 2, 0))
-        undo.undo()
+        XCTAssertTrue(view.performCommand("undo:"))
         XCTAssertEqual(view.currentModelBlocks(), original)
         XCTAssertEqual(view.anchor, end)
         XCTAssertEqual(view.head, start)
     }
 
-    private func assertExited(_ c: DocumentCanvasSession, _ quote: PullQuoteBox, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(quote.layout.attributedString.string, "Quote", file: file, line: line)
-        XCTAssertEqual(quote.authorLayout.attributedString.string, "Ada", file: file, line: line)
+    private func assertExited(_ c: DocumentCanvasSession, _ quote: LeafTextRegion, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(region(c, quote.ref)?.layout.attributedString.string, "Quote", file: file, line: line)
+        XCTAssertEqual(region(c, .quoteAuthor(BlockID("q")))?.layout.attributedString.string, "Ada", file: file, line: line)
         XCTAssertEqual(c.boxes.count, 2, file: file, line: line)
-        XCTAssertTrue(c.boxes.last is BlockBox, file: file, line: line)
-        XCTAssertEqual(c.head, c.boxes.last?.textStart, file: file, line: line)
+        XCTAssertTrue(c.currentParagraphs().last?.id == c.boxes.last?.id, file: file, line: line)
+        XCTAssertEqual(c.head, c.boxes.last?.start, file: file, line: line)
     }
 
     func test_returnPathsInQuoteBodyAndSelectionAndDoubleReturn() throws {
@@ -133,17 +132,17 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
         for trigger in triggers {
             for (anchor, head, expected) in [(0, 0, "\nQuote"), (2, 2, "Qu\note"), (5, 5, "Quote\n"), (4, 1, "Q\ne")] {
                 let (c, q) = canvas(author: "Ada")
-                if anchor == head { c.setCaret(global: q.textStart + head) }
-                else { c.selectedGlobalRange = (q.textStart + anchor, q.textStart + head) }
+                if anchor == head { c.setCaret(global: q.globalStart + head) }
+                else { c.selectedGlobalRange = (q.globalStart + anchor, q.globalStart + head) }
                 trigger(c)
                 XCTAssertEqual(q.layout.attributedString.string, expected)
-                XCTAssertEqual(q.authorLayout.attributedString.string, "Ada")
-                XCTAssertEqual(c.head, q.textStart + head + 1)
+                XCTAssertEqual(region(c, .quoteAuthor(BlockID("q")))?.layout.attributedString.string, "Ada")
+                XCTAssertEqual(c.head, q.globalStart + head + 1)
                 XCTAssertEqual(c.anchor, c.head)
                 XCTAssertEqual(c.boxes.count, 1)
             }
             let (c, q) = canvas(author: "Ada")
-            c.setCaret(global: q.textStart + q.textLength)
+            c.setCaret(global: q.globalStart + q.length)
             trigger(c)
             trigger(c)
             assertExited(c, q)
@@ -152,36 +151,36 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
 
     private func checkReturn(_ c: DocumentCanvasSession, viaSelector: Bool, check: () throws -> Void = {}) rethrows {
         let before = c.currentModelBlocks(), beforeHead = c.head
-        let undo = withUndo(c) { if viaSelector { c.insertNewline() } else { pressReturn(c) } }
+        if viaSelector { c.insertNewline() } else { pressReturn(c) }
         try check()
         let after = c.currentModelBlocks()
-        undo.undo()
+        XCTAssertTrue(c.performCommand("undo:"))
         XCTAssertEqual(c.currentModelBlocks(), before)
         XCTAssertEqual(c.head, beforeHead)
-        undo.redo()
+        XCTAssertTrue(c.performCommand("redo:"))
         XCTAssertEqual(c.currentModelBlocks(), after)
     }
 
     func test_returnAtQuoteEndMovesCaretAndUndoesAndRespectsHostHook() throws {
         let (c, q) = canvas(author: "Ada")
-        c.setCaret(global: q.textStart + q.textLength)
+        c.setCaret(global: q.globalStart + q.length)
         let beforeCaret = c.caretRect(forGlobal: c.head)
         pressReturn(c); c.layoutSubtreeIfNeeded()
         let afterCaret = c.caretRect(forGlobal: c.head)
         XCTAssertGreaterThan(afterCaret.minY, beforeCaret.minY + 1)
-        XCTAssertLessThan(afterCaret.minY, q.authorOrigin.y)
+        XCTAssertLessThan(afterCaret.minY, try XCTUnwrap(region(c, .quoteAuthor(BlockID("q")))).canvasOrigin.y)
 
         for viaSelector in [false, true] {
             let (c, q) = canvas(author: "Ada")
-            c.setCaret(global: q.textStart + q.textLength)
+            c.setCaret(global: q.globalStart + q.length)
             try checkReturn(c, viaSelector: viaSelector)
-            _ = withUndo(c) { c.commitText("Next") }
-            XCTAssertEqual(c.boxes.first?.textLayout?.attributedString.string, "Quote\nNext")
+            c.commitText("Next")
+            XCTAssertEqual(c.allLeafRegions().first?.layout.attributedString.string, "Quote\nNext")
         }
 
         for consumed in [true, false] {
             let (c, q) = canvas(author: "Ada")
-            c.setCaret(global: q.textStart + 2)
+            c.setCaret(global: q.globalStart + 2)
             var count = 0
             c.onReturnKey = { count += 1; return consumed }
             c.insertNewline()
@@ -193,27 +192,27 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
     func test_authorOnlyQuoteReturnAndEmptyQuoteAndNestedAndResize() throws {
         for viaSelector in [false, true] {
             let (c, _) = canvas(body: "", author: "Ada Lovelace", underlineAuthor: true)
-            c.setCaret(global: c.boxes[0].textStart)
+            c.setCaret(global: c.boxes[0].start)
             try checkReturn(c, viaSelector: viaSelector) {
                 XCTAssertEqual(c.boxes.count, 2)
-                XCTAssertTrue(c.boxes.first is PullQuoteBox)
-                let p = try XCTUnwrap(c.boxes.last as? BlockBox)
+                XCTAssertEqual(c.allLeafRegions().first?.ref, .pullQuote(BlockID("q")))
+                let p = try XCTUnwrap(c.currentParagraphs().last)
                 XCTAssertEqual(p.style, .body)
-                XCTAssertEqual(p.textLength, 0)
-                XCTAssertEqual(c.head, p.textStart)
+                XCTAssertEqual(p.text.utf16.count, 0)
+                XCTAssertEqual(c.head, c.boxes.last?.start)
             }
 
             let (empty, eq) = canvas(body: "", author: "")
-            empty.setCaret(global: eq.textStart)
+            empty.setCaret(global: eq.globalStart)
             if viaSelector { empty.insertNewline() } else { pressReturn(empty) }
             XCTAssertEqual(empty.boxes.count, 1)
-            XCTAssertTrue(empty.boxes.first is BlockBox)
+            XCTAssertEqual(empty.currentParagraphs().count, 1)
         }
 
         for (body, author, setup): (String, String, (DocumentCanvasSession) -> Void) in [
-            ("\n", "Ada Lovelace", { $0.setCaret(global: $0.boxes[0].textStart + 1) }),
-            ("Quote", "Ada Lovelace", { $0.selectedGlobalRange = ($0.boxes[0].textStart, $0.boxes[0].textStart + $0.boxes[0].textLength); $0.commitText("") }),
-            ("", " ", { $0.setCaret(global: $0.boxes[0].textStart) }),
+            ("\n", "Ada Lovelace", { $0.setCaret(global: $0.boxes[0].start + 1) }),
+            ("Quote", "Ada Lovelace", { $0.selectedGlobalRange = ($0.boxes[0].start, $0.boxes[0].start + $0.allLeafRegions()[0].length); $0.commitText("") }),
+            ("", " ", { $0.setCaret(global: $0.boxes[0].start) }),
         ] {
             let (c, _) = canvas(body: body, author: author, underlineAuthor: true)
             let before = try currentQuote(c)
@@ -226,39 +225,41 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
         }
 
         let (cShift, _) = canvas(body: "", author: "Ada Lovelace", underlineAuthor: true)
-        cShift.setCaret(global: cShift.boxes[0].textStart)
+        cShift.setCaret(global: cShift.boxes[0].start)
         let beforeShift = try currentQuote(cShift)
         pressReturn(cShift, shift: true)
         XCTAssertEqual(try currentQuote(cShift), beforeShift)
         XCTAssertEqual(cShift.boxes.count, 2)
 
-        let (cResize, qResize) = canvas(author: "Ada")
-        cResize.selectedGlobalRange = (qResize.authorRegionStart, qResize.authorRegionStart + qResize.authorLength)
+        let (cResize, _) = canvas(author: "Ada")
+        let qResize = try XCTUnwrap(region(cResize, .quoteAuthor(BlockID("q"))))
+        cResize.selectedGlobalRange = (qResize.globalStart, qResize.globalStart + qResize.length)
         cResize.commitText("")
         for width: CGFloat in [280, 700] {
             cResize.frame.size.width = width; cResize.setParagraphsWidthIfNeeded(width); cResize.layoutSubtreeIfNeeded()
-            XCTAssertEqual(cResize.caretRect(forGlobal: cResize.head).minX, qResize.frame.midX, accuracy: 0.5)
+            XCTAssertEqual(cResize.caretRect(forGlobal: cResize.head).minX, cResize.boxes[0].frame.midX, accuracy: 0.5)
         }
         cResize.commitText("A")
-        XCTAssertEqual(qResize.authorLayout.attributedString.string, "A")
+        XCTAssertEqual(qResize.layout.attributedString.string, "A")
 
-        let (cNest, orig) = canvas(author: "Ada")
-        cNest.setBlocks([.blockQuote(BlockQuote(id: BlockID("outer"), children: [orig.currentBlock()], collapsed: false))], width: 400)
+        let (cNest, _) = canvas(author: "Ada")
+        cNest.setBlocks([.blockQuote(BlockQuote(id: BlockID("outer"), children: cNest.currentBlocks(), collapsed: false))], width: 400)
         cNest.layoutSubtreeIfNeeded()
-        let outer = try XCTUnwrap(cNest.boxes.first as? BlockQuoteBox)
-        let nested = try XCTUnwrap(outer.children.boxes.first as? PullQuoteBox)
-        cNest.setCaret(global: nested.textStart + 2)
+        let outer = try XCTUnwrap(cNest.boxes.first { $0.id == BlockID("outer") })
+        let nested = try XCTUnwrap(region(cNest, .pullQuote(BlockID("q"))))
+        cNest.setCaret(global: nested.globalStart + 2)
         cNest.insertNewline()
         XCTAssertEqual(nested.layout.attributedString.string, "Qu\note")
-        XCTAssertEqual(outer.children.boxes.count, 1)
+        guard case .blockQuote(let result)? = cNest.currentBlocks().first, result.id == outer.id else { return XCTFail() }
+        XCTAssertEqual(result.children.count, 1)
     }
 
     func test_authorReturn_routingIsUnchanged() {
         for keyCode: UInt16? in [36, 76, nil] {
             let (c, q) = canvas(author: "Ada")
-            c.setCaret(global: q.authorRegionStart + 1)
+            c.setCaret(global: region(c, .quoteAuthor(BlockID("q")))!.globalStart + 1)
             if let keyCode { pressReturn(c, keyCode: keyCode) } else { c.insertNewline() }
-            XCTAssertEqual(q.authorLayout.attributedString.string, keyCode == nil ? "Ada" : "A\nda")
+            XCTAssertEqual(region(c, .quoteAuthor(BlockID("q")))?.layout.attributedString.string, keyCode == nil ? "Ada" : "A\nda")
             XCTAssertEqual(q.layout.attributedString.string, "Quote")
         }
     }
@@ -266,7 +267,7 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
     func test_paragraphReturn_routingIsUnchanged() {
         for viaSelector in [false, true] {
             let c = makeCanvas([para("p", "Body")], width: 400)
-            c.setCaret(global: c.boxes[0].textStart + 2)
+            c.setCaret(global: c.boxes[0].start + 2)
             if viaSelector { c.insertNewline() } else { pressReturn(c) }
             XCTAssertEqual(c.currentParagraphs().map(\.text), viaSelector ? ["Bo", "dy"] : ["Bo\ndy"])
         }
@@ -275,16 +276,16 @@ final class CanvasPullQuoteInputTests: AppKitTestCase {
     func test_codeReturn_routingIsUnchanged() {
         for viaSelector in [false, true] {
             let c = makeCanvas([codeBlock("c", language: "swift", "code")], width: 400)
-            let code = c.boxes[0]
-            c.setCaret(global: code.textStart + 2)
+            let code = c.allLeafRegions().last!
+            c.setCaret(global: code.globalStart + 2)
             if viaSelector { c.insertNewline() } else { pressReturn(c) }
-            XCTAssertEqual(code.textLayout?.attributedString.string, viaSelector ? "code" : "co\nde")
+            XCTAssertEqual(code.layout.attributedString.string, viaSelector ? "code" : "co\nde")
         }
     }
 
     func test_shiftReturn_leavesQuoteWithoutChangingAuthor() {
         let (c, q) = canvas(author: "Ada")
-        c.setCaret(global: q.textStart + 2)
+        c.setCaret(global: q.globalStart + 2)
         pressReturn(c, shift: true)
         assertExited(c, q)
     }

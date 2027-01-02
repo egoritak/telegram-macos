@@ -26,10 +26,10 @@ final class CanvasFacadeTests: AppKitTestCase {
 
         let eOrder = makeEditor([simpleTable("t0"), para("a", "Alpha"), simpleTable("t1"), simpleTable("t2"), para("b", "Beta")])
         XCTAssertEqual(eOrder.document.blocks.count, 5)
-        eOrder.canvas.selectedGlobalRange = (eOrder.canvas.boxes[1].textStart + 2, eOrder.canvas.boxes[1].textStart + 2)
+        selectParagraph(eOrder.canvas, "a", 2, 2)
         eOrder.canvas.insertNewline()
         XCTAssertEqual(eOrder.document.blocks.count, 6)
-        eOrder.canvas.selectedGlobalRange = (eOrder.canvas.boxes[2].textStart, eOrder.canvas.boxes[2].textStart)
+        eOrder.canvas.setCaret(global: eOrder.canvas.boxes.first { $0.id == eOrder.canvas.order[2] }!.start)
         eOrder.canvas.performDeleteBackward()
         XCTAssertEqual(eOrder.document.blocks.count, 5)
 
@@ -52,11 +52,11 @@ final class CanvasFacadeTests: AppKitTestCase {
         let h0 = e.canvas.frame.height
         e.selectAll()
         e.canvas.setList(.bullet); e.canvas.setParagraphStyle(.heading1); e.canvas.toggleItalic()
-        let um = withUndo(e.canvas) { e.canvas.toggleBold() }
+        e.canvas.toggleBold()
         guard case .paragraph(let p)? = e.document.blocks.first else { return XCTFail() }
         XCTAssertTrue((p.list?.marker, p.style) == (.bullet, .heading1))
         XCTAssertTrue(p.runs.allSatisfy { $0.attributes.italic && $0.attributes.bold })
-        e.canvas.undoManager?.undo(); _ = um
+        XCTAssertTrue(e.canvas.performCommand("undo:"))
         guard case .paragraph(let p2)? = e.document.blocks.first else { return XCTFail() }
         XCTAssertTrue(p2.runs.allSatisfy { !$0.attributes.bold })
 
@@ -65,13 +65,12 @@ final class CanvasFacadeTests: AppKitTestCase {
         XCTAssertGreaterThan(e.canvas.frame.height, h0)
 
         e.insertMediaBlock(kind: "image", mediaID: "img")
-        XCTAssertTrue(e.canvas.boxes.contains { $0 is MediaBlockBox })
+        XCTAssertTrue(e.canvas.currentModelBlocks().contains { if case .media = $0 { return true }; return false })
 
         let et = makeEditor([simpleTable()], height: 600)
-        let t = et.canvas.boxes.first as! TableBlockBox
-        et.canvas.setCaret(global: t.cellTextStart(row: 1, column: 1)!)
+        selectParagraph(et.canvas, "dp", 0, 0)
         et.canvas.insertTableRowBelow(); et.canvas.setTableColumnAlignment(.center); et.view.layoutSubtreeIfNeeded()
-        XCTAssertEqual((et.canvas.boxes.first as! TableBlockBox).rowCount, 3)
+        XCTAssertEqual(et.canvas.root.tables[BlockID("t")]?.block.rowCount, 3)
         guard case .table(let tm)? = et.document.blocks.first else { return XCTFail() }
         XCTAssertEqual(tm.rows[1].cells[1].horizontalAlignment, .center)
     }

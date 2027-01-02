@@ -48,15 +48,15 @@ final class CanvasPullQuoteClipboardTests: AppKitTestCase {
 
         let dest = canvas([para("p")], pasteboard: pb)
         let before = dest.currentBlocks()
-        dest.setCaret(global: dest.boxes[0].textStart)
-        let undo = withUndo(dest) { dest.pasteFromPasteboard() }
+        dest.setCaret(global: dest.boxes[0].start)
+        dest.pasteFromPasteboard()
         guard case let .pullQuote(pasted) = dest.currentBlocks().first else { return XCTFail() }
         XCTAssertEqual(pasted.runs, quote.runs)
         XCTAssertEqual(pasted.author, quote.author)
         XCTAssertNotEqual(pasted.id, quote.id)
-        undo.undo()
+        XCTAssertTrue(dest.performCommand("undo:"))
         XCTAssertEqual(dest.currentBlocks(), before)
-        undo.redo()
+        XCTAssertTrue(dest.performCommand("redo:"))
         guard case let .pullQuote(redone) = dest.currentBlocks().first else { return XCTFail() }
         XCTAssertEqual(redone.author, quote.author)
     }

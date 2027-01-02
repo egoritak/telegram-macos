@@ -19,16 +19,16 @@ final class CanvasNavigationTests: AppKitTestCase {
 
     func testLineCommandsUseTheWrappedLineAndKeepTheSelectionAnchor() throws {
         let view = makeCanvas([para("a", String(repeating: "Hello שלום 👩🏽‍🚀 world ", count: 8)), para("b")], width: 210)
-        let box = view.boxes[0]
-        let middle = box.textStart + box.textLength / 2 + 2
+        let box = try XCTUnwrap(view.allLeafRegions().first)
+        let middle = box.globalStart + box.length / 2 + 2
         let y = view.caretRect(forGlobal: middle).minY
-        let positions = caretPositions(in: try XCTUnwrap(view.allLeafRegions().first))
+        let positions = caretPositions(in: box)
         let line = positions.filter { abs(view.caretRect(forGlobal: $0).minY - y) < 0.5 }
         let start = try XCTUnwrap(line.first), end = try XCTUnwrap(line.last)
-        XCTAssertGreaterThan(start, box.textStart)
-        XCTAssertLessThan(end, box.textStart + box.textLength)
+        XCTAssertGreaterThan(start, box.globalStart)
+        XCTAssertLessThan(end, box.globalStart + box.length)
         for (name, target) in [("BeginningOfLine", start), ("EndOfLine", end), ("LeftEndOfLine", start), ("RightEndOfLine", end),
-                               ("BeginningOfDocument", box.textStart), ("EndOfDocument", view.boxes[1].textStart)] {
+                               ("BeginningOfDocument", box.globalStart), ("EndOfDocument", view.boxes[1].start)] {
             view.setCaret(global: middle)
             XCTAssertTrue(view.performCommand("moveTo\(name)AndModifySelection:"))
             XCTAssertEqual(view.anchor, middle, name)
@@ -79,19 +79,14 @@ final class CanvasNavigationTests: AppKitTestCase {
             ]
             for (command, line, offset, expected) in forward + common {
                 let view = makeCanvas(blocks.enumerated().map { para("\($0.offset)", $0.element) })
-                func content() throws -> String { try view.boxes.map { try XCTUnwrap($0.textLayout).attributedString.string }.joined(separator: "\n") }
-                let start = blocks.count == 1 ? view.boxes[0].textStart + lines[..<line].reduce(0) { $0 + $1.count + 1 } : view.boxes[line].textStart
+                func content() throws -> String { try view.boxes.map { try XCTUnwrap(view.root.fields[.init(id: $0.id, field: .text)]).layout.attributedString.string }.joined(separator: "\n") }
+                let start = blocks.count == 1 ? view.boxes[0].start + lines[..<line].reduce(0) { $0 + $1.count + 1 } : view.boxes[line].start
                 view.tokenizer.system = system
-                let original = view.undoManager
-                let manager = undoManager(view)
                 view.setCaret(global: start + offset)
-                manager.beginUndoGrouping()
                 XCTAssertTrue(view.performCommand(command), command)
-                manager.endUndoGrouping()
                 let target = view.head, deletes = command.hasPrefix("delete")
-                if deletes { manager.undo() }
-                view.undoManager = original
                 if deletes {
+                    XCTAssertTrue(view.performCommand("undo:"))
                     XCTAssertEqual(try content(), text, command)
                     XCTAssertEqual(view.head, start + offset, command)
                     XCTAssertTrue(view.performCommand(command), command)
@@ -109,7 +104,7 @@ final class CanvasNavigationTests: AppKitTestCase {
 
     func testPageAndColumnMovement() {
         let view = makeCanvas([para("a", "a long first line"), para("b", "b"), para("c", "a long third line")] + (0..<60).map { para("\($0)", "row") }, height: 200)
-        let starts = view.boxes.map(\.textStart)
+        let starts = view.boxes.map(\.start)
         view.setCaret(global: starts[0] + 10)
         for _ in 0..<2 { XCTAssertTrue(view.performCommand("moveDown:")) }
         XCTAssertEqual(view.head, starts[2] + 10, accuracy: 1)
@@ -124,8 +119,8 @@ final class CanvasNavigationTests: AppKitTestCase {
 
     func testHorizontalArrowsCollapseSelectionToItsEdgesInEitherDirection() {
         let view = twoParagraphCanvas()
-        let start = view.boxes[0].textStart + 1
-        for end in [start + 2, view.boxes[1].textStart + 2] {
+        let start = view.boxes[0].start + 1
+        for end in [start + 2, view.boxes[1].start + 2] {
             for (anchor, head) in [(start, end), (end, start)] {
                 view.setCaret(global: anchor)
                 view.setSelectionHead(global: head)
@@ -142,7 +137,7 @@ final class CanvasNavigationTests: AppKitTestCase {
     func testCharacterMovementAndSelectionSkipWholeGraphemes() {
         for character in ["😀", "👩🏽‍🚀", "🇦🇪", "e\u{301}", "1️⃣"] {
             let view = twoParagraphCanvas()
-            view.setCaret(global: view.boxes[0].textStart + 1)
+            view.setCaret(global: view.boxes[0].start + 1)
             let start = view.head
             view.commitText(character)
             let end = start + character.utf16.count
@@ -161,16 +156,16 @@ final class CanvasNavigationTests: AppKitTestCase {
 
     func test_downFromFirstBlock_landsInSecondBlock() {
         let v = twoParagraphCanvas()
-        let down = v.verticalPosition(from: v.boxes[0].textStart + 1, down: true)
-        XCTAssertNotNil(v.box(containingGlobal: down))
-        XCTAssertEqual(v.box(containingGlobal: down)!.box.id, BlockID("b"))
+        let down = v.verticalPosition(from: v.boxes[0].start + 1, down: true)
+        XCTAssertNotNil(v.leafRegion(containingGlobal: down))
+        XCTAssertEqual(v.leafRegion(containingGlobal: down)!.region.ref, .paragraph(BlockID("b")))
     }
 
     func test_toggleBold_overSelectionInABlock() {
         let v = twoParagraphCanvas()
-        v.anchor = v.boxes[0].textStart; v.head = v.boxes[0].textStart + 5
+        v.selectedGlobalRange = (v.boxes[0].start, v.boxes[0].start + 5)
         v.toggleBold()
-        XCTAssertTrue((v.boxes[0] as! BlockBox).currentParagraph().runs.allSatisfy { $0.attributes.bold })
+        XCTAssertTrue(v.currentParagraphs()[0].runs.allSatisfy { $0.attributes.bold })
     }
 
     func testVerticalMovementAtTheEdgeInsertsOneBodyParagraphNextToAStyledBlock() {
@@ -178,15 +173,15 @@ final class CanvasNavigationTests: AppKitTestCase {
         for (blocks, down) in [([quote, body], false), ([title], false), ([body, quote], true)] {
             let view = makeCanvas(blocks, width: 300, height: 200)
             let styled = down ? view.boxes[view.boxes.count - 1] : view.boxes[0]
-            view.setCaret(global: down ? styled.textStart + styled.textLength : styled.textStart)
+            view.setCaret(global: down ? styled.start + view.root.fields[.init(id: styled.id, field: .text)]!.layout.length : styled.start)
             for _ in 0..<2 {
                 XCTAssertTrue(view.performCommand(down ? "moveDown:" : "moveUp:"))
                 XCTAssertEqual(view.boxes.count, blocks.count + 1)
                 let inserted = down ? view.boxes[view.boxes.count - 1] : view.boxes[0]
-                XCTAssertEqual((inserted as? BlockBox)?.style, .body)
-                XCTAssertEqual(inserted.textLength, 0)
+                XCTAssertEqual(view.root.fields[.init(id: inserted.id, field: .text)]?.style, .body)
+                XCTAssertEqual(view.root.fields[.init(id: inserted.id, field: .text)]?.layout.length, 0)
                 XCTAssertEqual(view.boxes[down ? view.boxes.count - 2 : 1].id, styled.id)
-                XCTAssertEqual(view.head, inserted.textStart)
+                XCTAssertEqual(view.head, inserted.start)
             }
         }
     }
@@ -194,14 +189,14 @@ final class CanvasNavigationTests: AppKitTestCase {
     func testVerticalMovementInsertsNothingAtAPlainEdgeOrBetweenBlocks() {
         for down in [false, true] {
             let view = twoParagraphCanvas()
-            view.setCaret(global: down ? view.boxes[1].textStart + view.boxes[1].textLength : view.boxes[0].textStart)
+            view.setCaret(global: down ? view.lastRenderableGlobal() : view.boxes[0].start)
             XCTAssertTrue(view.performCommand(down ? "moveDown:" : "moveUp:"))
             XCTAssertEqual(view.boxes.count, 2)
         }
         let view = makeCanvas([para("q", "quote line", style: .heading2), para("b", "body")], width: 300, height: 200)
-        view.setCaret(global: view.boxes[1].textStart + 1)
+        view.setCaret(global: view.boxes[1].start + 1)
         XCTAssertTrue(view.performCommand("moveUp:"))
         XCTAssertEqual(view.boxes.count, 2)
-        XCTAssertEqual(view.box(containingGlobal: view.head)?.box.id, BlockID("q"))
+        XCTAssertEqual(view.leafRegion(containingGlobal: view.head)?.region.ref, .paragraph(BlockID("q")))
     }
 }

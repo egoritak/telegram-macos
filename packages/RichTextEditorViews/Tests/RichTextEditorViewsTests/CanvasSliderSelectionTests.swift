@@ -113,6 +113,7 @@ final class CanvasSliderSelectionTests: AppKitTestCase {
         XCTAssertEqual(canvas.mediaID(forBlock: id, tileIndex: 0), "a")
         canvas.removeCollageTile(group: id, index: 1)
         XCTAssertNil(canvas.mediaID(forBlock: id, tileIndex: index))
-        XCTAssertEqual((canvas.boxes.first as? MediaGroupBlockBox)?.mediaIDs, ["a", "edited-c"])
+        guard case .mediaGroup(let group)? = canvas.currentModelBlocks().first else { return XCTFail() }
+        XCTAssertEqual(group.mediaIDs, ["a", "edited-c"])
     }
 }

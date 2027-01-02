@@ -1,4 +1,4 @@
-import Colors; import Foundation; import PlatformServices
+import Foundation
 import RichTextEditorCore
 
 @available(macOS 12, *)
@@ -8,9 +8,8 @@ extension DocumentEditor {
     public func insertFormula(latex: String) {
         let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf16.count <= Self.maxFormulaLength else { return }
-        insertInlineAtom(replacing: currentFormulaPosition()?.start, deleting: trimmed.isEmpty) {
-            formulaAttributes(latex: trimmed, basedOn: $0)
-        }
+        let attributes = trimmed.isEmpty ? nil : CharacterAttributes(formula: trimmed, spoiler: typing?.spoiler == true)
+        apply(editor?.insertAtom(attributes, replacing: currentFormulaPosition()?.start))
     }
 
     public func currentFormula() -> String? { currentFormulaPosition()?.latex }
@@ -22,7 +21,7 @@ extension DocumentEditor {
             let b = caretRect(forGlobal: atomStart + 1)
             let loX = min(a.minX, b.minX) - 2, hiX = max(a.minX, b.minX) + 2
             if p.x >= loX, p.x <= hiX, p.y >= a.minY - 2, p.y <= a.maxY + 2 {
-                applySelection(from: atomStart, to: atomStart + 1)
+                setSelection(from: atomStart, to: atomStart + 1)
                 return true
             }
         }
@@ -40,14 +39,5 @@ extension DocumentEditor {
         guard selTo - selFrom <= 1 else { return nil }
         if !hasSelection, let latex = formulaLatex(atGlobal: head - 1) { return (head - 1, latex) }
         return formulaLatex(atGlobal: selFrom).map { (selFrom, $0) }
-    }
-
-    private func formulaAttributes(latex: String, basedOn attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-        let font = editorFont(attrs[.font]) ?? mapper.styleSheet.font(for: .body, attributes: .plain)
-        let color = PlatformColor.attribute(attrs[.foregroundColor]) ?? editorAppearance.defaultForeground
-        var fragAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color.ink, .rtFormula: latex]
-        if let att = FormulaTextAttachment(latex: latex, fontSize: font.pointSize, color: color) { fragAttrs[.attachment] = att.attribute }
-        if let ps = attrs[.paragraphStyle] { fragAttrs[.paragraphStyle] = ps }
-        return fragAttrs
     }
 }

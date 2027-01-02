@@ -6,24 +6,13 @@ import RichTextEditorCore
 enum PendingFormatToggle { case bold, italic, strikethrough, underline, inlineCode, spoiler }
 
 @available(macOS 12, *)
-func makeBox(for block: Block, mapper: AttributedStringMapper, width: CGFloat) -> CanvasBlock? {
-    switch block {
-    case .paragraph(let p):  return BlockBox(paragraph: p, mapper: mapper, width: width)
-    case .media:             return nil
-    case .table(let t):      return TableBlockBox(table: t, mapper: mapper, width: width)
-    case .code(let c):       return CodeBlockBox(code: c, mapper: mapper, width: width)
-    case .pullQuote(let pq): return PullQuoteBox(pullQuote: pq, mapper: mapper, width: width)
-    case .blockQuote(let bq): return BlockQuoteBox(blockQuote: bq, mapper: mapper, width: width)
-    case .details:           return nil
-    case .buttonRow(let r):  return ButtonRowBox(row: r, mapper: mapper, width: width)
-    }
-}
-
-@available(macOS 12, *)
 public class DocumentEditor {
-    let root = BlockStack()
-    var boxes: [CanvasBlock] { get { root.boxes } set { root.boxes = newValue } }
-    var mapper: AttributedStringMapper
+    private(set) var root: RustBlockPage
+    private(set) var placement = RustBlockEditor.Layout(height: 0, ordinals: [], blocks: [])
+    private(set) var order: [BlockID] = []
+    private var needsMetrics = true
+    var boxes: [RustBlockEditor.Placed] { placement.blocks }
+    var mapper: AttributedStringMapper { root.mapper }
 
     var explicitAccessibilityLabel: String?
 
@@ -31,14 +20,12 @@ public class DocumentEditor {
         didSet {
             let paletteToken = richTextSyntaxPaletteToken(editorAppearance)
             guard editorAppearance != oldValue || syntaxHighlightPaletteToken != paletteToken else { return }
-            mapper = AttributedStringMapper(styleSheet: mapper.styleSheet, appearance: editorAppearance, emojiScale: mapper.emojiScale)
+            root.restyle(AttributedStringMapper(styleSheet: mapper.styleSheet, appearance: editorAppearance, emojiScale: mapper.emojiScale))
             syntaxHighlightPaletteToken = paletteToken
-            if !boxes.isEmpty {
-                rebuildBoxes(currentModelBlocks(), width: lastLayoutWidth)
-                if let start = markedTextState?.range.location, let (region, local) = leafRegion(containingGlobal: start), local < region.length {
-                    markedTextState?.attributes = region.layout.attributedString.attributes(at: local, effectiveRange: nil)
-                }
-            }
+            needsMetrics = true
+            reapplyCachedSyntaxHighlights()
+            scheduleSyntaxHighlightPass()
+            needsLayout = true
             appearanceDidChange()
             needsDisplay = true
         }
@@ -48,20 +35,20 @@ public class DocumentEditor {
 
     public var onReturnKey: (() -> Bool)?
 
-    var anchor = 0
-    var head = 0
+    private(set) var editor: RustBlockEditor?
+    public var hasOpenDocument: Bool { editor != nil }
+    private(set) var anchor = 0
+    private(set) var head = 0
+    private(set) var marked: NSRange?
+    private(set) var typing: CharacterAttributes?
     var verticalGoal: CGFloat?
-    typealias EditSnapshot = (blocks: [CanvasModelBlock], anchor: Int, head: Int)
-    var markedTextState: (
-        range: NSRange,
-        attributes: [NSAttributedString.Key: Any],
-        original: EditSnapshot
-    )?
-    var isUpdatingTextInput = false
 
     var documentHasSpoilers = false
-    public var mediaGroupMosaic: ((_ mediaIDs: [String], _ width: CGFloat) -> [CGRect])?
-    var selectedCollageTile: (group: BlockID, index: Int)?
+    public var mediaGroupMosaic: ((_ mediaIDs: [String], _ width: CGFloat) -> [CGRect])? {
+        get { root.mosaic }
+        set { root.mosaic = newValue }
+    }
+    private(set) var selectedCollageTile: (group: BlockID, index: Int)?
 
     var lastLayoutWidth: CGFloat = 0
     var effectiveWidth: CGFloat { lastLayoutWidth > 0 ? lastLayoutWidth : (hostWidth > 0 ? hostWidth : 320) }
@@ -72,26 +59,17 @@ public class DocumentEditor {
     var selFrom: Int { min(anchor, head) }
     var selTo: Int { max(anchor, head) }
 
-    var tableSelection: (table: BlockID, kind: TableStructuralSelection)? {
-        didSet { needsDisplay = true }
-    }
+    private(set) var tableSelection: (table: BlockID, kind: TableStructuralSelection)?
     var pasteboard: TextPasteboard = PlatformPasteboardAdapter()
     lazy var tokenizer = DocumentTokenizer(canvas: self)
-    public internal(set) var undoManager: UndoManager? = UndoManager()
-
-    enum UndoCoalescing { case typing, deleting, none }
-    var openUndoRun: (kind: UndoCoalescing, caret: Int)?
-    func breakUndoCoalescing() { openUndoRun = nil }
-
     var contentMargin: CGFloat = BlockMetrics.pageMargin {
-        didSet { guard oldValue != contentMargin else { return }; needsLayout = true }
+        didSet { guard oldValue != contentMargin else { return }; needsMetrics = true; needsLayout = true }
     }
 
     public var hostPasteFragmentProvider: (() -> [Block]?)?
     public var withPasteContext: ((() -> Void) -> Void)?
     public var hostPasteFallback: (() -> Void)?
 
-    var pendingFormatToggles: Set<PendingFormatToggle> = []
     var isCollapsedTextCaret: Bool { tableSelection == nil && !hasSelection }
     public var onSelectionOrFormatChange: (() -> Void)?
     var onCaretMoved: (() -> Void)?
@@ -104,17 +82,15 @@ public class DocumentEditor {
     var pendingSyntaxHighlightWork: DispatchWorkItem?
     var codeHighlightRepaintCount: Int = 0
     public var buttonEditRequested: ((_ button: ButtonRef, _ isBlockPill: Bool, _ completion: @escaping (ButtonRef?) -> Void) -> Void)? {
-        didSet { stampButtonRowAffordances() }
+        didSet { needsLayout = true }
     }
 
     init(mapper: AttributedStringMapper = AttributedStringMapper()) {
-        self.mapper = mapper
+        root = RustBlockPage(mapper: mapper)
         self.editorAppearance = mapper.appearance
-        undoManager?.levelsOfUndo = 100
     }
 
     var hostWidth: CGFloat { 0 }
-    var countedMarkers: (markers: [[Int]], extraCharacters: [Int]) = ([], [])
     var needsLayout = false
     var needsDisplay = false
     func appearanceDidChange() {}
@@ -127,35 +103,24 @@ public class DocumentEditor {
     func syncHostedMedia() {}
 
     func recomputeDocumentHasSpoilers() {
-        documentHasSpoilers = root.containsTextLayout(where: { $0.hasSpoilers })
+        documentHasSpoilers = root.fields.values.contains { $0.layout.hasSpoilers }
     }
 
     func layoutBlocks() -> CGFloat {
         if hostWidth > 0 { lastLayoutWidth = hostWidth }
-        for case let media as CaptionedMediaBlock in boxes { media.contentMargin = contentMargin }
-        indentTextBehindLongNumbers()
-        let contentHeight = root.layout(origin: CGPoint(x: contentMargin, y: 0),
-                                        width: max(hostWidth - contentMargin * 2, 1))
-        for box in boxes { box.recompute() }
-        return contentHeight
+        let metrics = needsMetrics ? RustBlockPage.metrics(pageMargin: contentMargin) : nil
+        if let page = editor?.layout(width: effectiveWidth, buttonMenu: buttonEditRequested != nil, metrics: metrics, measure: root) {
+            placement = page
+            documentSize = boxes.reduce(0) { max($0, $1.start + $1.size - 1) }
+            needsMetrics = false
+        }
+        return placement.height
     }
 
     func clampGlobal(_ n: Int) -> Int { min(max(n, 0), documentSize) }
 
-    func resolveBox(at pos: Int) -> (box: CanvasBlock, local: Int, index: Int)? {
-        guard let first = boxes.first else { return nil }
-        guard let index = root.lastNodeIndex(startingAtOrBefore: pos) else { return (first, 0, 0) }
-        let box = boxes[index]
-        if pos > box.textStart + box.textLength {
-            if index + 1 < boxes.count { return (boxes[index + 1], 0, index + 1) }
-            return (box, box.textLength, index)
-        }
-        return (box, max(0, pos - box.textStart), index)
-    }
-
     private func autoScrollCaretTableIntoView() {
-        guard let active = activeTable(scrollable: true), active.box.scrollToReveal(column: active.col) else { return }
-        active.box.recompute()
+        guard let active = activeTable(), editor?.reveal(column: active.col, of: active.box.id) == true else { return }
         needsLayout = true
         needsDisplay = true
     }
@@ -167,29 +132,63 @@ public class DocumentEditor {
     }
 
     func setModelBlocks(_ blocks: [CanvasModelBlock], width: CGFloat) {
-        unmark()
-        rebuildBoxes(blocks, width: width)
+        load(RustBlockEditor(blocks: blocks, direction: .auto), width: width)
     }
 
-    func rebuildBoxes(_ blocks: [CanvasModelBlock], width: CGFloat) {
+    func load(_ editor: RustBlockEditor?, width: CGFloat) {
         if width > 0 { lastLayoutWidth = width }
-        breakUndoCoalescing()
-        boxes = blocks.compactMap { modelBlock -> CanvasBlock? in
-            switch modelBlock {
-            case .core(let block):
-                return makeBox(for: block, mapper: mapper, width: width)
-            case .media(let m):
-                return MediaBlockBox(media: m, mapper: mapper, width: width)
-            case .mediaGroup(let group):
-                return mediaGroupBox(group, width: width)
-            }
+        if self.editor != nil {
+            let page = RustBlockPage(mapper: mapper)
+            page.mosaic = mediaGroupMosaic
+            root = page
         }
-        recomputeSpans()
-        anchor = min(anchor, documentSize); head = min(head, documentSize)
-        recomputeDocumentHasSpoilers()
-        reapplyCachedSyntaxHighlights()
-        scheduleSyntaxHighlightPass()
-        invalidateIntrinsicContentSize(); needsLayout = true; needsDisplay = true
+        needsMetrics = true
+        needsDisplay = true
+        order = []
+        placement = .init(height: 0, ordinals: [], blocks: [])
+        documentSize = 0
+        verticalGoal = nil
+        guard let editor, let initial = editor.current() else {
+            self.editor = nil
+            anchor = 0
+            head = 0
+            typing = nil
+            tableSelection = nil
+            selectedCollageTile = nil
+            documentHasSpoilers = false
+            if marked != nil {
+                marked = nil
+                discardMarkedText()
+            }
+            needsLayout = true
+            onContentSizeChange?()
+            return
+        }
+        self.editor = editor
+        apply(initial, reporting: false)
+    }
+
+    func apply(_ reply: RustBlockEditor.Reply?, reporting: Bool = true, committing: Bool = false) {
+        guard let reply else { return }
+        root.apply(reply)
+        if let ids = reply.order { order = ids }
+        let moved = anchor != reply.anchor || head != reply.head
+        let endedComposition = marked != nil && reply.marked == nil
+        anchor = reply.anchor
+        head = reply.head
+        marked = reply.marked
+        tableSelection = reply.tableSelection
+        selectedCollageTile = reply.selectedTile
+        typing = reply.typing
+        if needsMetrics || reply.order != nil || !reply.changed.isEmpty || !reply.edits.isEmpty {
+            recomputeDocumentHasSpoilers()
+            scheduleSyntaxHighlightPass()
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+            if reporting { postAccessibilityValueChanged() }
+        }
+        if endedComposition && !committing { discardMarkedText() }
+        if reporting { notifySelectionChanged(caretMoved: moved) }
     }
 
     func setOutgoingBlocks(_ blocks: [RichTextOutgoingBlock], width: CGFloat) {
@@ -208,15 +207,15 @@ public class DocumentEditor {
         setModelBlocks(model.isEmpty ? [.core(.paragraph(ParagraphBlock(id: BlockID.generate())))] : model, width: width)
     }
 
-    func currentModelBlocks() -> [CanvasModelBlock] { boxes.map { $0.currentModelBlock() } }
+    func currentModelBlocks() -> [CanvasModelBlock] { editor?.document() ?? [] }
 
     func currentBlocks() -> [Block] {
-        boxes.compactMap { $0 is CaptionedMediaBlock ? nil : $0.currentBlock() }
+        currentModelBlocks().compactMap { if case .core(let block) = $0 { return block }; return nil }
     }
 
     public func outgoingBlocks() -> [RichTextOutgoingBlock] {
-        boxes.compactMap { box in
-            switch box.currentModelBlock() {
+        currentModelBlocks().compactMap { block in
+            switch block {
             case .core(let core):
                 return RichTextOutgoingBlock(core: core)
             case .media(let m):
@@ -227,53 +226,28 @@ public class DocumentEditor {
         }
     }
 
-    func recomputeSpans(afterEditing box: CanvasBlock? = nil) {
-        let index = (box as? BlockBox).flatMap { boxIndex(of: $0) }
-        documentSize = root.recompute(baseOffset: 0, startingAt: index)
-        guard index == nil else { return }
-        for box in boxes { box.recompute() }
-        stampButtonRowAffordances()
-    }
-
-    func stampButtonRowAffordances() {
-        let shows = buttonEditRequested != nil
-        forEachButtonRow { $0.showsMenuAffordance = shows }
-    }
-
-    func allLeafRegions() -> [LeafTextRegion] { root.leafRegions() }
+    func allLeafRegions() -> [LeafTextRegion] { root.regions(boxes) }
 
     func forEachTextRange(from: Int, to: Int, _ visit: (LeafTextRegion, Range<Int>) -> Void) {
         guard from < to else { return }
-        let first = root.lastNodeIndex(startingAtOrBefore: from) ?? 0
-        for index in first ..< boxes.count {
-            let box = boxes[index]
-            if box.nodeStart >= to { break }
-            for region in box.leafRegions() {
-                if let range = region.localRange(from: from, to: to) { visit(region, range) }
-            }
+        for region in allLeafRegions() {
+            if let range = region.localRange(from: from, to: to) { visit(region, range) }
         }
     }
 
     func leafRegion(containingGlobal pos: Int) -> (region: LeafTextRegion, local: Int)? {
-        guard let index = root.lastNodeIndex(startingAtOrBefore: pos) else { return nil }
-        for r in boxes[index].leafRegions() where pos >= r.globalStart && pos <= r.globalStart + r.length {
-            return (r, pos - r.globalStart)
-        }
-        return nil
+        guard let region = allLeafRegions().first(where: { pos >= $0.globalStart && pos <= $0.globalStart + $0.length }) else { return nil }
+        return (region, pos - region.globalStart)
     }
 
-    func boxIndex(of box: CanvasBlock) -> Int? { boxes.firstIndex { $0 === box } }
-
     func setParagraphsWidthIfNeeded(_ width: CGFloat) {
-        let content = max(width - contentMargin * 2, 1)
-        guard let first = boxes.first, abs(first.frame.width - content) > 0.5 || first.frame.width == 0 else { return }
-        for box in boxes { box.setWidth(content) }
-        recomputeSpans()
+        guard width > 0, abs(width - lastLayoutWidth) > 0.5 else { return }
+        lastLayoutWidth = width
         needsLayout = true
     }
 
     func invalidateIntrinsicContentSize() {
-        if hostWidth > 0 { _ = layoutBlocks() }
+        _ = layoutBlocks()
         onContentSizeChange?()
     }
 
@@ -287,43 +261,23 @@ public class DocumentEditor {
         return rects
     }
 
-    func closestGlobalPosition(to point: CGPoint) -> Int { root.closestPosition(toCanvasPoint: point) }
+    func closestGlobalPosition(to point: CGPoint) -> Int { editor?.closestPosition(to: point, measure: root) ?? head }
 
-    func isGapPosition(_ pos: Int) -> Bool {
-        imageBox(atGap: pos) != nil
-    }
-
-    func imageBox(atGap pos: Int) -> (box: MediaBlockBox, index: Int)? {
-        guard let index = root.lastNodeIndex(startingAtOrBefore: pos) else { return nil }
-        let box = boxes[index]
-        guard box.nodeStart == pos, let media = box as? MediaBlockBox else { return nil }
-        return (media, index)
-    }
-
-    func placeCaret(_ position: Int) {
-        anchor = position
-        head = position
-    }
+    func breakUndoCoalescing() { apply(editor?.endTyping(), reporting: false) }
 
     func setCaret(global pos: Int) { setSelection(from: pos, to: pos) }
 
     func setSelectionHead(global pos: Int) { setSelection(from: anchor, to: pos) }
 
     func setSelection(from: Int, to: Int) {
-        clearTableSelection()
-        pendingFormatToggles.removeAll()
-        anchor = from
-        head = to
-        needsDisplay = true; notifySelectionChanged()
+        apply(editor?.setSelection(anchor: clampGlobal(from), head: clampGlobal(to)))
     }
 
-    var documentHeight: CGFloat { root.currentHeight }
+    var documentHeight: CGFloat { placement.height }
 
     func notifySelectionChanged(caretMoved: Bool = true) {
         verticalGoal = nil
-        if !isUpdatingTextInput {
-            unmark()
-        }
+        needsDisplay = true
         selectionWillBeReported()
         onSelectionOrFormatChange?()
         postAccessibilitySelectionChanged()

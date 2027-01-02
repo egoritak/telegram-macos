@@ -11,9 +11,9 @@ final class CanvasSelectionTests: XCTestCase {
 
     func test_crossBlockSelection_producesRectsFromEachCoveredBlock() {
         let v = canvas()
-        let rects = v.selectionRects(globalFrom: v.boxes[0].textStart + 2,
-                                     globalTo: v.boxes[2].textStart + 2)
-        func count(in box: CanvasBlock) -> Int { rects.filter { box.frame.intersects($0) }.count }
+        let rects = v.selectionRects(globalFrom: v.boxes[0].start + 2,
+                                     globalTo: v.boxes[2].start + 2)
+        func count(in box: RustBlockEditor.Placed) -> Int { rects.filter { box.frame.intersects($0) }.count }
         XCTAssertGreaterThan(count(in: v.boxes[0]), 0)
         XCTAssertGreaterThan(count(in: v.boxes[1]), 0)
         XCTAssertGreaterThan(count(in: v.boxes[2]), 0)
@@ -22,7 +22,7 @@ final class CanvasSelectionTests: XCTestCase {
     func test_closestGlobalPosition_landsInVerticallyHitBlock() {
         let v = canvas()
         let pInB = v.closestGlobalPosition(to: CGPoint(x: 5, y: v.boxes[1].frame.midY))
-        let (box, _) = v.box(containingGlobal: pInB)!
-        XCTAssertEqual(box.id, BlockID("b"))
+        let (box, _) = v.leafRegion(containingGlobal: pInB)!
+        XCTAssertEqual(box.ref, .paragraph(BlockID("b")))
     }
 }

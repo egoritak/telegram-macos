@@ -54,14 +54,17 @@ final class DocumentReplayTests: DrawnEditorTestCase {
     }
 
     private func assertUndoAndRedo(_ canvas: DocumentCanvasSession, line: UInt = #line, edit: () -> Void, check: (Bool) throws -> Void) throws {
-        let before = canvas.currentModelBlocks(), manager = withUndo(canvas, edit), after = canvas.currentModelBlocks()
+        let before = canvas.currentModelBlocks()
+        edit()
+        let after = canvas.currentModelBlocks()
         layout(canvas)
         XCTAssertNotEqual(before, after, line: line)
         for command in ["", "undo:", "redo:"] {
             if !command.isEmpty { XCTAssertTrue(canvas.performCommand(command), line: line) }
             layout(canvas)
             XCTAssertEqual(canvas.currentModelBlocks(), command == "undo:" ? before : after, line: line)
-            XCTAssertEqual([manager.canUndo, manager.canRedo], [command != "undo:", command == "undo:"], line: line)
+            XCTAssertEqual(canvas.allowsCommand(named: "undo:"), command != "undo:", line: line)
+            XCTAssertEqual(canvas.allowsCommand(named: "redo:"), command == "undo:", line: line)
             let caret = canvas.currentCaretRect()
             for offset in [max(0, caret.midY - 100), max(0, caret.midY - 40)] {
                 try self.scroll(canvas, to: offset)
@@ -79,12 +82,11 @@ final class DocumentReplayTests: DrawnEditorTestCase {
     func testMarkedCJKTextKeepsItsUnderlineAndCaretThroughScrollUndoAndRedo() throws {
         try bothThemes { dark in
             let (canvas, scroll) = try editor((0 ..< 40).map { .core(para("p\($0)", "Line \($0)")) }, dark: dark)
-            let manager = undoManager(canvas)
-            canvas.setCaret(global: canvas.boxes[2].textStart)
-            manager.beginUndoGrouping()
+            canvas.setCaret(global: canvas.boxes[2].start)
             canvas.view.setMarkedText("漢字かな", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
             layout(canvas)
-            let marked = try XCTUnwrap(canvas.markedTextState?.range)
+            let marked = canvas.markedRange
+            XCTAssertEqual(marked, NSRange(location: canvas.boxes[2].start, length: 4))
             let segment = try XCTUnwrap(canvas.selectionRects(globalFrom: marked.location, globalTo: NSMaxRange(marked)).first)
             let underline = CGRect(x: segment.minX + 2, y: segment.maxY - 1, width: segment.width - 6, height: 1)
             XCTAssertTrue(snapshot(canvas).shows(dark ? .white : .black, in: underline))
@@ -94,9 +96,8 @@ final class DocumentReplayTests: DrawnEditorTestCase {
             assertCaretAgrees(canvas)
             XCTAssertTrue(canvas.hasMarkedText())
             canvas.view.insertText("漢字", replacementRange: NSRange(location: NSNotFound, length: 0))
-            manager.endUndoGrouping()
             canvas.breakUndoCoalescing()
-            edit(manager) { canvas.commitText("!") }
+            canvas.commitText("!")
             let texts = { canvas.accessibilityTextMap.text.components(separatedBy: "\n")[2] }
             XCTAssertEqual(texts(), "漢字!Line 2")
             for (command, expected) in [("undo:", "漢字Line 2"), ("undo:", "Line 2"), ("redo:", "漢字Line 2"), ("redo:", "漢字!Line 2")] {
@@ -145,7 +146,7 @@ final class DocumentReplayTests: DrawnEditorTestCase {
                 XCTAssertTrue((0 ... 10).contains { picture.shows(textColor(dark, alpha: 1 - CGFloat($0) * 0.08), in: frame, tolerance: 0.2) })
             }
             let marker = try XCTUnwrap(canvas.decorationFrame("marker", of: canvas.boxes[2]))
-            canvas.setCaret(global: canvas.boxes[1].textStart + canvas.boxes[1].textLength)
+            canvas.setCaret(global: canvas.boxes[1].start + canvas.allLeafRegions()[1].length)
             try assertUndoAndRedo(canvas, edit: { canvas.commitText(text) }, check: { edited in
                 let moved = try XCTUnwrap(canvas.decorationFrame("marker", of: canvas.boxes[2]))
                 XCTAssertEqual(moved.minX, marker.minX)
@@ -161,7 +162,7 @@ final class DocumentReplayTests: DrawnEditorTestCase {
                 let box = canvas.boxes[index]
                 try self.scroll(canvas, to: min(max(0, box.frame.midY - 200), canvas.bounds.height - 400))
                 let picture = snapshot(scroll.view), marker = try XCTUnwrap(canvas.decorationFrame("marker", of: box))
-                for rect in [marker, CGRect(x: box.textOrigin.x, y: box.frame.minY, width: 30, height: box.frame.height)] {
+                for rect in [marker, CGRect(x: box.frame.minX, y: box.frame.minY, width: 30, height: box.frame.height)] {
                     let shown = scroll.view.convert(rect, from: canvas.view)
                     XCTAssertTrue((0 ... 10).contains { picture.shows(textColor(dark, alpha: 1 - CGFloat($0) * 0.05), in: shown, tolerance: 0.2) })
                 }
@@ -173,7 +174,7 @@ final class DocumentReplayTests: DrawnEditorTestCase {
         try requireScrollActions()
         let (canvas, editor) = try editor((0 ..< 40).map { .core(para("p\($0)", "Line \($0)")) }, dark: false, height: 200)
         let steps: [() -> Void] = [{ editor.canvas.moveCaretToEnd() }, { canvas.commitText("\nmore") }, { editor.view.setFrameSize(CGSize(width: 160, height: 90)) },
-                                   { editor.canvas.selectedGlobalRange = (canvas.boxes[0].textStart, canvas.boxes[0].textStart) }]
+                                   { editor.canvas.selectedGlobalRange = (canvas.boxes[0].start, canvas.boxes[0].start) }]
         for step in steps {
             step()
             editor.scrollCaretToVisible()
@@ -202,10 +203,17 @@ final class DocumentReplayTests: DrawnEditorTestCase {
             let rows = (0 ..< 30).map { row in Row(id: BlockID("r\(row)"), isHeader: row == 0, cells: [cell("a\(row)", "A\(row)"), cell("b\(row)", "B\(row)")]) }
             let table = TableBlock(id: BlockID("t"), columns: [ColumnSpec(width: 110), ColumnSpec(width: 110)], rows: rows)
             let (canvas, scroll) = try editor([.core(para("a", "Above")), .core(.table(table))], dark: dark, height: 300)
-            let box = try XCTUnwrap(canvas.boxes[1] as? TableBlockBox)
-            canvas.setCaret(global: try XCTUnwrap(box.cellTextStart(row: 1, column: 0)))
+            let box = try XCTUnwrap(canvas.boxes.first { $0.id == table.id })
+            guard case .table(let border, let scrollX, let columns, let heights) = box.content else { return XCTFail() }
+            let left = box.frame.minX - scrollX
+            var bottom = box.frame.minY + border
+            let bands = heights.map { height -> CGRect in
+                defer { bottom += height + border }
+                return CGRect(x: left, y: bottom, width: box.gridWidth(columns, border), height: height)
+            }
+            canvas.setCaret(global: try XCTUnwrap(region(canvas, .paragraph(BlockID("a1p")))).globalStart)
             canvas.selectTable(.rows(1 ... 1))
-            let row = try XCTUnwrap(box.cellRect(row: 1, column: 0)), lower = CGPoint(x: box.contentMinX + box.totalGridWidth / 2, y: row.maxY + 1)
+            let lower = CGPoint(x: bands[1].midX, y: bands[1].maxY + 1)
             XCTAssertEqual(canvas.tableResizeKnob(at: CGPoint(x: lower.x, y: lower.y + 20)), .upper)
             drag(canvas, .mouseDown, CGPoint(x: lower.x, y: lower.y + 20))
             for offset in [CGFloat(200), 400] {
@@ -213,18 +221,18 @@ final class DocumentReplayTests: DrawnEditorTestCase {
                 drag(canvas, .mouseDragged, CGPoint(x: lower.x, y: offset + 250))
             }
             drag(canvas, .mouseUp, lower)
-            let last = box.rowIndex(atY: 650)
+            let last = try XCTUnwrap(bands.firstIndex { $0.maxY >= 650 })
             XCTAssertGreaterThan(last, 10)
             XCTAssertEqual(canvas.tableSelection?.kind, .rows(1 ... last))
-            let end = try XCTUnwrap(box.cellRect(row: last, column: 1)), picture = snapshot(canvas)
-            XCTAssertTrue(picture.shows(systemBlue(dark), in: CGRect(x: box.contentMinX + 10, y: end.maxY - 1, width: 30, height: 2), tolerance: 0.2))
+            let end = bands[last], picture = snapshot(canvas)
+            XCTAssertTrue(picture.shows(systemBlue(dark), in: CGRect(x: left + 10, y: end.maxY - 1, width: 30, height: 2), tolerance: 0.2))
             XCTAssertEqual(canvas.tableHandle(at: CGPoint(x: 9, y: end.midY)), .rows(1 ... last))
             XCTAssertTrue(picture.shows(systemBlue(dark), in: CGRect(x: 14, y: end.midY, width: 3, height: 3), tolerance: 0.2))
             XCTAssertNil(canvas.tableHandle(at: CGPoint(x: 9, y: end.maxY + 4)))
             assertCaretAgrees(canvas)
-            canvas.setCaret(global: try XCTUnwrap(box.cellTextStart(row: last, column: 1)))
+            canvas.setCaret(global: try XCTUnwrap(region(canvas, .paragraph(table.rows[last].cells[1].blocks[0].id))).globalStart)
             try assertUndoAndRedo(canvas, edit: { canvas.insertTableRowBelow() }, check: { edited in
-                XCTAssertEqual((canvas.boxes[1] as? TableBlockBox)?.rowCount, edited ? 31 : 30)
+                XCTAssertEqual(tables(canvas).first?.rowCount, edited ? 31 : 30)
                 XCTAssertEqual(canvas.activeTable()?.row, edited ? last + 1 : last)
             })
         }
@@ -236,7 +244,7 @@ final class DocumentReplayTests: DrawnEditorTestCase {
             hidden.spoiler = true
             let block = Block.paragraph(ParagraphBlock(id: BlockID("s"), runs: [TextRun(text: "open "), TextRun(text: "hidden", attributes: hidden), TextRun(text: " tail")]))
             let (canvas, _) = try editor([.core(block)], dark: dark)
-            let start = canvas.boxes[0].textStart, secret = try XCTUnwrap(canvas.selectionRects(globalFrom: start + 5, globalTo: start + 11).first)
+            let start = canvas.boxes[0].start, secret = try XCTUnwrap(canvas.selectionRects(globalFrom: start + 5, globalTo: start + 11).first)
             let cover = PlatformColor(red: 0.8, green: 0, blue: 0.8, alpha: 0.9)
             for (position, covered) in [(0, true), (5, false), (11, false), (12, true)] {
                 canvas.setCaret(global: start + position)
@@ -247,7 +255,7 @@ final class DocumentReplayTests: DrawnEditorTestCase {
             }
             canvas.setCaret(global: start)
             try assertUndoAndRedo(canvas, edit: { canvas.commitText("Now ") }, check: { edited in
-                let from = canvas.boxes[0].textStart + (edited ? 9 : 5)
+                let from = canvas.boxes[0].start + (edited ? 9 : 5)
                 let moved = try XCTUnwrap(canvas.selectionRects(globalFrom: from, globalTo: from + 6).first)
                 XCTAssertEqual(canvas.spoilerDustViews.count, 1)
                 XCTAssertTrue(snapshot(canvas).shows(cover, in: moved.insetBy(dx: 4, dy: 4), tolerance: 0.2))
@@ -279,12 +287,13 @@ final class DocumentReplayTests: DrawnEditorTestCase {
                 XCTAssertTrue(canvas.view.hitTest(CGPoint(x: 5, y: middle.y)) === controls)
             }
             canvas.selectCollageTile(group: BlockID("g"), index: 1)
-            canvas.setCaret(global: canvas.boxes[0].textStart)
+            canvas.setCaret(global: canvas.boxes[0].start)
             layout(canvas)
             XCTAssertFalse(snapshot(canvas).shows(selectionColor, in: canvas.bounds))
             assertCaretAgrees(canvas)
             try assertUndoAndRedo(canvas, edit: { canvas.removeCollageTile(group: BlockID("g"), index: 1) }, check: { edited in
-                XCTAssertEqual((canvas.boxes[1] as? MediaGroupBlockBox)?.mediaIDs, edited ? ["a"] : ["a", "b"])
+                guard case .mediaGroup(let group)? = canvas.currentModelBlocks().last else { return XCTFail() }
+                XCTAssertEqual(group.mediaIDs, edited ? ["a"] : ["a", "b"])
                 XCTAssertEqual(canvas.mediaGroupTileViews.count, edited ? 1 : 2)
             })
         }

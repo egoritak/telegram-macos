@@ -72,7 +72,7 @@ final class PortableTextFlowTests: AppKitTestCase {
     func testAnEmojiAloneMakesItsLineAsHighAsTextDoes() throws {
         var attributes = CharacterAttributes()
         attributes.emoji = EmojiRef(id: "1", instanceID: "1", altText: "a")
-        func height(_ runs: [TextRun]) -> CGFloat { BlockBox(paragraph: ParagraphBlock(id: BlockID("p"), runs: runs), mapper: AttributedStringMapper(), width: 300).height }
+        func height(_ runs: [TextRun]) -> CGFloat { makeCanvas([.paragraph(ParagraphBlock(id: BlockID("p"), runs: runs))], width: 300).boxes[0].frame.height }
         let emoji = TextRun(text: "\u{FFFC}", attributes: attributes)
         XCTAssertEqual(height([emoji]), height([TextRun(text: "Text")]), accuracy: 0.01)
         XCTAssertEqual(height([emoji]), height([TextRun(text: "Text "), emoji]), accuracy: 0.01)
@@ -116,7 +116,7 @@ final class PortableTextFlowTests: AppKitTestCase {
 
     func testTypingInTheMiddleOfAnOpenDraftMovesTheCaretAndTheLinesBelow() throws {
         let (canvas, window) = host(blocks: [para("a", "First"), para("b", "Second")])
-        let start = canvas.boxes[0].textStart
+        let start = canvas.boxes[0].start
         canvas.setCaret(global: start + 5)
         let below = canvas.boxes[1].frame.minY, before = canvas.currentCaretRect()
         canvas.view.insertText(" and many more words that need another line of this narrow canvas, and then one more of them", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -126,7 +126,7 @@ final class PortableTextFlowTests: AppKitTestCase {
         XCTAssertGreaterThan(canvas.boxes[1].frame.minY, below)
         XCTAssertLessThan(after.maxY, canvas.boxes[1].frame.minY + 1)
         XCTAssertTrue(window.firstResponder === canvas.view)
-        canvas.undoManager?.undo()
+        XCTAssertTrue(canvas.performCommand("undo:"))
         canvas.layoutSubtreeIfNeeded()
         XCTAssertEqual(canvas.boxes[1].frame.minY, below, accuracy: 0.01)
     }

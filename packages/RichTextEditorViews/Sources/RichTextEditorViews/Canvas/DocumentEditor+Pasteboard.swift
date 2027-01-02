@@ -30,66 +30,23 @@ extension DocumentEditor {
         let pos = closestGlobalPosition(to: point)
         if formulaLatex(atGlobal: pos) != nil { setCaret(global: pos + 1); return }
         if pos > 0, formulaLatex(atGlobal: pos - 1) != nil { setCaret(global: pos); return }
-        if isInsideTable(pos) { setCaret(global: pos); return }
-        let code = root.firstResultInTree { _, _, box -> CodeBlockBox? in
-            guard let code = box as? CodeBlockBox, code.frame.contains(point) else { return nil }
-            return code
-        }
-        if let code {
-            let inCode = code.textOffset(at: pos, includingSecondary: true) != nil
-            setCaret(global: inCode ? pos : min(max(pos, code.textStart), code.textStart + code.textLength))
-        }
+        if activeTable(at: pos) != nil { setCaret(global: pos); return }
+        guard let code = boxes.first(where: { if case .code = $0.content { return $0.frame.contains(point) }; return false }) else { return }
+        let regions = root.regions([code])
+        guard let body = regions.last else { return }
+        let inCode = regions.contains { pos >= $0.globalStart && pos <= $0.globalStart + $0.length }
+        setCaret(global: inCode ? pos : min(max(pos, body.globalStart), body.globalStart + body.length))
     }
 
     public func cut() {
         copySelectionToPasteboard()
-        guard selFrom < selTo, !boxes.contains(where: { $0 is CaptionedMediaBlock && selFrom <= $0.nodeStart && selTo > $0.nodeStart }) else { return }
-        replace(globalRange: (selFrom, selTo), withText: "")
-    }
-
-    private func selectedCellPlainText(_ stack: BlockStack, from lo: Int, to hi: Int) -> String? {
-        let parts = stack.leafRegions().compactMap { region -> String? in
-            if let range = region.localRange(from: lo, to: hi) { return region.text(in: range) }
-            if region.length == 0, lo <= region.globalStart, region.globalStart <= hi { return "" }
-            return nil
-        }
-        if !parts.isEmpty { return parts.joined(separator: "\n") }
-        if stack.boxes.isEmpty, lo <= stack.baseOffset, stack.baseOffset < hi { return "" }
-        return nil
-    }
-
-    private func plainTextWithTableBoundaries(in boxes: [CanvasBlock], from lo: Int, to hi: Int) -> String {
-        boxes.compactMap { box -> String? in
-            guard box.nodeStart <= hi, lo < box.nodeStart + box.nodeSize else { return nil }
-            if let table = box as? TableBlockBox {
-                return table.cells.compactMap { row -> String? in
-                    let cells = row.compactMap { selectedCellPlainText($0, from: lo, to: hi) }
-                    return cells.isEmpty ? nil : cells.joined(separator: "\t")
-                }.joined(separator: "\n")
-            }
-            if let quote = box as? BlockQuoteBox, !quote.collapsed {
-                return plainTextWithTableBoundaries(in: quote.children.boxes, from: lo, to: hi)
-            }
-            let texts = box.leafRegions().compactMap { region in region.localRange(from: lo, to: hi).map { region.text(in: $0) } }
-            return texts.isEmpty && !(box is BlockBox) ? nil : texts.joined(separator: "\n")
-        }.joined(separator: "\n")
-    }
-
-    private func structuralTablePlainText() -> String? {
-        guard let selection = tableSelection, let table = activeTable()?.box, table.id == selection.table else { return nil }
-        return selection.kind.cells(in: table).map { row in
-            row.map { selectedCellPlainText($0, from: 0, to: documentSize) ?? "" }.joined(separator: "\t")
-        }.joined(separator: "\n")
+        apply(editor?.cut(allowingMedia: false))
     }
 
     public func copySelectionToPasteboard() {
-        let fragment = selectedFragment()
-        guard !fragment.isEmpty || selFrom < selTo else { return }
-        let structural = fragment.isEmpty ? nil : structuralTablePlainText()
-        let text = structural ?? (selFrom < selTo
-            ? plainTextWithTableBoundaries(in: boxes, from: selFrom, to: selTo)
-            : Self.plainText(of: fragment))
-        pasteboard.write(text, richFragment: fragment.isEmpty ? nil : try? DocumentCodec.encode(Document(blocks: fragment)))
+        guard let clip = copiedSelection() else { return }
+        let data = clip.blocks.isEmpty ? nil : try? DocumentCodec.encode(Document(blocks: clip.blocks))
+        pasteboard.write(clip.text, richFragment: data)
     }
 
     public func pasteFromPasteboard() {
@@ -102,11 +59,6 @@ extension DocumentEditor {
             return insertFragment(blocks, downgradeUnsupportedActions: true)
         }
         guard let raw = pasteboard.string else { hostPasteFallback?(); return }
-        let lines = raw.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
-        if lines.count > 1 {
-            insertFragment(lines.map { Block.paragraph(ParagraphBlock(id: BlockID.generate(), runs: [TextRun(text: $0)])) }, downgradeUnsupportedActions: true)
-        } else {
-            replace(globalRange: (selFrom, selTo), withText: lines[0])
-        }
+        apply(editor?.pasteText(raw))
     }
 }

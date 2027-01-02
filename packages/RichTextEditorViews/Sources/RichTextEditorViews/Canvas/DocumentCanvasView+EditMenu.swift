@@ -62,32 +62,23 @@ extension DocumentCanvasSession {
     }
 
     func handleButtonClickIfNeeded(at point: CGPoint, event: PlatformInputEvent? = nil) -> Bool {
-        if let row = firstButtonRow({ $0.hitsMenuButton(atCanvasPoint: point) ? $0 : nil }) {
+        let rows = boxes.filter { root.buttonRows[$0.id] != nil }
+        if let index = editor?.menuButton(at: point) ?? nil, rows.indices.contains(index), let row = root.buttonRows[rows[index].id] {
             if let event = event ?? Platform.current.input.currentEvent { presentButtonRowMenu(for: row, event: event) }
             return true
         }
 
         guard let buttonEditRequested else { return false }
-
-        let hit = firstButtonRow { row -> (ButtonRowBox, Int)? in
-            guard let index = row.pillIndex(atCanvasPoint: point), row.buttons.indices.contains(index) else { return nil }
-            return (row, index)
-        }
-        if let (row, index) = hit {
-            setCaret(global: row.nodeStart + 1 + index)
+        if let hit = editor?.buttonRowPill(at: point) ?? nil, rows.indices.contains(hit.block),
+           let row = root.buttonRows[rows[hit.block].id], row.buttons.indices.contains(hit.index) {
+            let index = hit.index
+            setCaret(global: rows[hit.block].start + 1 + index)
             let rowID = row.id
             let clicked = row.buttons[index]
             buttonEditRequested(clicked, true) { [weak self] updated in
-                guard let self, let liveRow = self.buttonRowBox(withID: rowID),
+                guard let self, let liveRow = self.root.buttonRows[rowID],
                       let live = self.liveIndex(of: clicked, clickedAt: index, in: liveRow) else { return }
-                self.editing {
-                    if updated == nil {
-                        self.deleteButtonPill(row: liveRow, index: live)
-                    } else {
-                        liveRow.replaceButton(at: live, with: updated)
-                        self.recomputeSpans()
-                    }
-                }
+                self.apply(self.editor?.replaceButton(row: rowID, index: live, with: updated))
             }
             return true
         }
@@ -101,7 +92,7 @@ extension DocumentCanvasSession {
         return true
     }
 
-    func presentButtonRowMenu(for row: ButtonRowBox, event: PlatformInputEvent) {
+    func presentButtonRowMenu(for row: ButtonRowBlock, event: PlatformInputEvent) {
         let rowID = row.id
         let alignments: [ButtonRowAlignment: String] = [.justify: "justify", .left: "left", .center: "center", .right: "right"]
         let facts = ["kind": "buttonRow", "alignment": alignments[row.alignment] ?? "justify"]
@@ -123,11 +114,11 @@ extension DocumentCanvasSession {
 extension DocumentCanvasSession {
     func allowsCommand(named name: String) -> Bool? {
         switch name {
-        case "copy:", "cut:": return hasSelection
+        case "copy:", "cut:": return editor?.allows(.copy) == true
         case "paste:": return pasteboard.hasStrings || hostPasteFallback != nil
-        case "selectAll:": return documentSize > 0
-        case "undo:": return undoManager?.canUndo == true
-        case "redo:": return undoManager?.canRedo == true
+        case "selectAll:": return editor?.allows(.selectAll) == true
+        case "undo:": return editor?.allows(.undo) == true
+        case "redo:": return editor?.allows(.redo) == true
         default: return nil
         }
     }
@@ -150,8 +141,8 @@ extension DocumentCanvasSession {
         case "cancelOperation:":
             guard hasMarkedText() else { return false }
             cancelMarkedText()
-        case "undo:": undoManager?.undo()
-        case "redo:": undoManager?.redo()
+        case "undo:": apply(editor?.undo())
+        case "redo:": apply(editor?.redo())
         case "copy:": copySelectionToPasteboard()
         case "cut:": cut()
         case "paste:": pasteFromPasteboard()
@@ -159,60 +150,55 @@ extension DocumentCanvasSession {
         case "toggleBoldface:": toggleBold()
         case "toggleItalics:": toggleItalic()
         case "toggleUnderline:": toggleUnderline()
-        case "moveUp:": moveVertically(down: false)
-        case "moveDown:": moveVertically(down: true)
         case "insertNewline:": insertNewline()
         case "deleteBackward:": performDeleteBackward()
         case "deleteForward:": performDeleteForward()
-        case "insertTab:": moveToCell(forward: true)
-        case "insertBacktab:": moveToCell(forward: false)
+        case "insertTab:", "insertBacktab:": apply(editor?.tab(backwards: name == "insertBacktab:"))
         default:
-            let movement = name.replacingOccurrences(of: "AndModifySelection:", with: ":").replacingOccurrences(of: "delete", with: "move")
-            guard let target = self.target(of: movement, extending: name.hasSuffix("AndModifySelection:")) else { return false }
-            if name.hasPrefix("delete") { delete(to: target, forward: name.hasSuffix("Forward:") || name.hasPrefix("deleteToEnd")) }
-            else if name.hasSuffix("AndModifySelection:") { setSelectionHead(global: target) }
-            else { setCaret(global: target) }
+            let extending = name.hasSuffix("AndModifySelection:")
+            let deleting = name.hasPrefix("delete")
+            let command = name.replacingOccurrences(of: "AndModifySelection:", with: ":").replacingOccurrences(of: "delete", with: "move")
+            let movement: RustBlockEditor.Movement
+            switch command {
+            case "moveLeft:": movement = .left
+            case "moveRight:": movement = .right
+            case "moveUp:", "moveDown:":
+                moveVertically(down: command == "moveDown:", extending: extending)
+                return true
+            case "pageUp:", "pageDown:":
+                let target = pagePosition(down: command == "pageDown:")
+                setSelection(from: extending ? anchor : target, to: target)
+                return true
+            case "moveWordLeft:", "moveWordBackward:": movement = .wordLeft
+            case "moveWordRight:", "moveWordForward:":
+                if tokenizer.system == .windows, let target = tokenizer.wordBoundary(fromGlobal: head, forward: true) {
+                    if deleting { apply(editor?.delete(upTo: target, forward: true)) }
+                    else { setSelection(from: extending ? anchor : target, to: target) }
+                    return true
+                }
+                movement = tokenizer.system == .windows ? .right : .wordRight
+            case "moveParagraphBackward:": movement = .paragraphBackward
+            case "moveToNextParagraph:": movement = .paragraphForward
+            case "moveToBeginningOfDocument:": movement = .documentStart
+            case "moveToEndOfDocument:": movement = .documentEnd
+            case "moveToLeftEndOfLine:", "moveToBeginningOfLine:", "moveToRightEndOfLine:", "moveToEndOfLine:":
+                let forward = command == "moveToRightEndOfLine:" || command == "moveToEndOfLine:"
+                if deleting {
+                    let place = tokenizer.lineBoundary(fromGlobal: head, forward: forward) ?? head
+                    apply(editor?.delete(upTo: place, forward: forward))
+                } else {
+                    apply(editor?.moveAlongLine(forward: forward, extending: extending, lineStarts: lineStarts))
+                }
+                return true
+            default: return false
+            }
+            if deleting {
+                apply(editor?.delete(to: movement, forward: name.hasSuffix("Forward:") || name.hasPrefix("deleteToEnd")))
+            } else {
+                apply(editor?.move(movement, extending: extending))
+            }
         }
         return true
-    }
-
-    private func target(of movement: String, extending: Bool) -> Int? {
-        let collapses = !extending && hasSelection
-        switch movement {
-        case "moveLeft:": return collapses ? selFrom : prevTextPosition(before: head)
-        case "moveRight:": return collapses ? selTo : nextTextPosition(after: head)
-        case "moveUp:", "moveDown:": return verticalPosition(from: head, down: movement == "moveDown:")
-        case "pageUp:", "pageDown:": return pagePosition(down: movement == "pageDown:")
-        case "moveWordLeft:", "moveWordBackward:": return wordTarget(from: head, forward: false)
-        case "moveWordRight:", "moveWordForward:": return wordTarget(from: head, forward: true)
-        case "moveToLeftEndOfLine:", "moveToBeginningOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: false) ?? offTextTarget(from: head, forward: false)
-        case "moveToRightEndOfLine:", "moveToEndOfLine:": return tokenizer.lineBoundary(fromGlobal: head, forward: true) ?? offTextTarget(from: head, forward: true)
-        case "moveParagraphBackward:":
-            guard let region = allLeafRegions().last(where: { $0.globalStart < head }) else { return firstRenderableGlobal() }
-            return region.globalStart + region.line(at: head - region.globalStart - 1).start
-        case "moveToNextParagraph:":
-            if let (region, local) = leafRegion(containingGlobal: head), case let line = region.line(at: local), line.next > line.end {
-                return region.globalStart + line.next
-            }
-            return allLeafRegions().first { $0.globalStart > head }?.globalStart ?? lastRenderableGlobal()
-        case "moveToBeginningOfDocument:": return firstRenderableGlobal()
-        case "moveToEndOfDocument:": return lastRenderableGlobal()
-        default: return nil
-        }
-    }
-
-    private func offTextTarget(from pos: Int, forward: Bool) -> Int {
-        guard isGapPosition(pos) else { return snapToRenderable(pos, forward: forward) }
-        return forward ? nextTextPosition(after: pos) : prevTextPosition(before: pos)
-    }
-
-    private func wordTarget(from pos: Int, forward: Bool) -> Int {
-        if let place = tokenizer.wordBoundary(fromGlobal: pos, forward: forward) { return place }
-        guard let (region, _) = leafRegion(containingGlobal: pos) else { return offTextTarget(from: pos, forward: forward) }
-        if forward, tokenizer.system == .windows { return nextTextPosition(after: pos) }
-        let edge = forward ? region.globalStart + region.length : region.globalStart
-        let next = forward ? nextTextPosition(after: edge) : prevTextPosition(before: edge)
-        return next == edge || isGapPosition(next) ? next : wordTarget(from: next, forward: forward)
     }
 
     private func pagePosition(down: Bool) -> Int {

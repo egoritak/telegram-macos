@@ -1,11 +1,14 @@
 import Foundation
+import RichTextEditorCore
 
 @available(macOS 12, *)
 extension DocumentEditor {
-    func forEachCodeBox(_ body: (CodeBlockBox) -> Void) {
-        let _: Void? = root.firstResultInTree { _, _, box in
-            if let code = box as? CodeBlockBox { body(code) }
-            return nil
+    private func forEachCodeField(_ body: (BlockID, CodeHighlightSpec?) -> Void) {
+        for (slot, label) in root.fields where slot.field == .language {
+            guard let code = root.fields[.init(id: slot.id, field: .text)] else { continue }
+            let language = richTextNormalizedCodeLanguage(label.layout.attributedString.string)
+            let text = code.layout.attributedString.string
+            body(slot.id, language.map { CodeHighlightSpec(language: $0, text: text) })
         }
     }
 
@@ -25,11 +28,8 @@ extension DocumentEditor {
         let paletteToken = syntaxHighlightPaletteToken
 
         var live: Set<CodeHighlightSpec> = []
-        forEachCodeBox { box in
-            guard let language = richTextNormalizedCodeLanguage(box.languageLayout.attributedString.string) else { return }
-            let text = box.layout.attributedString.string
-            guard !text.isEmpty else { return }
-            live.insert(CodeHighlightSpec(language: language, text: text))
+        forEachCodeField { _, spec in
+            if let spec, !spec.text.isEmpty { live.insert(spec) }
         }
 
         syntaxHighlightCache = syntaxHighlightCache.filter { live.contains($0.key) }
@@ -53,11 +53,9 @@ extension DocumentEditor {
     }
 
     func applySyntaxHighlightsToBoxes() {
-        forEachCodeBox { box in
-            let language = richTextNormalizedCodeLanguage(box.languageLayout.attributedString.string)
-            let text = box.layout.attributedString.string
-            let tokens = language.flatMap { syntaxHighlightCache[CodeHighlightSpec(language: $0, text: text)]?.tokens } ?? []
-            guard box.applySyntaxHighlight(tokens) else { return }
+        forEachCodeField { id, spec in
+            let tokens = spec.flatMap { syntaxHighlightCache[$0]?.tokens } ?? []
+            guard root.highlight(tokens, in: id) else { return }
             needsDisplay = true
             codeHighlightRepaintCount += 1
         }

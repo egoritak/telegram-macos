@@ -18,7 +18,7 @@ final class CanvasLinkTests: XCTestCase {
         v.setLink("https://x.com"); XCTAssertEqual(linkedText(v), "")
 
         selectParagraph(v, "h", 1, 4); XCTAssertEqual(v.selectedText(), "ell")
-        let um = withUndo(v) { v.setLink("https://x.com") }
+        v.setLink("https://x.com")
         let linked = runs(v, "h").first { $0.attributes.link != nil }!
         XCTAssertEqual(linkedText(v), "ell")
         XCTAssertEqual(linked.attributes.link, "https://x.com")
@@ -30,7 +30,7 @@ final class CanvasLinkTests: XCTestCase {
 
         selectParagraph(v, "h", 1, 4); XCTAssertEqual(v.currentLink(), "https://x.com")
         selectParagraph(v, "h", 0, 5); XCTAssertNil(v.currentLink())
-        um.undo(); XCTAssertEqual(linkedText(v), "")
+        XCTAssertTrue(v.performCommand("undo:")); XCTAssertEqual(linkedText(v), "")
         selectParagraph(v, "h", 1, 4); v.setLink("https://x.com")
         selectParagraph(v, "h", 0, 5); v.removeLink()
         XCTAssertEqual(linkedText(v), "")
@@ -63,6 +63,11 @@ final class CanvasLinkTests: XCTestCase {
             let v = canvas()
             selectParagraph(v, "h", lo, hi); v.applyLink(text: label, url: url)
             XCTAssertEqual(runs(v, "h").map(\.text).joined(), expFull)
+            XCTAssertEqual(linkedText(v), expLinked)
+            XCTAssertTrue(v.performCommand("undo:"))
+            XCTAssertEqual(runs(v, "h"), [TextRun(text: "Hello")])
+            XCTAssertEqual(v.allowsCommand(named: "undo:"), false)
+            XCTAssertTrue(v.performCommand("redo:"))
             XCTAssertEqual(linkedText(v), expLinked)
         }
 

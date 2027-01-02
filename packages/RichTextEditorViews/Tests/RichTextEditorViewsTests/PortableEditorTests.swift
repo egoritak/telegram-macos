@@ -35,7 +35,7 @@ final class PortableEditorTests: AppKitTestCase {
 
     func testPlainWindowEventsPlaceTheCaretAndSelectText() throws {
         let (canvas, window) = host(blocks: [para("p", "Hello world")])
-        let start = canvas.boxes[0].textStart
+        let start = canvas.boxes[0].start
         func point(_ offset: Int) -> CGPoint {
             let caret = canvas.caretRect(forGlobal: start + offset)
             return canvas.view.convert(CGPoint(x: caret.midX, y: caret.midY), to: nil)
@@ -51,9 +51,9 @@ final class PortableEditorTests: AppKitTestCase {
 
     func testPlainKeysMoveDeleteAndSplitAListItem() {
         let (canvas, window) = host(blocks: [para("p", "ab", list: ListMembership(marker: .bullet))])
-        canvas.setCaret(global: canvas.boxes[0].textStart + 1)
+        canvas.setCaret(global: canvas.boxes[0].start + 1)
         _ = window.send(RawTestEvent(.keyDown, in: window, key: 124))
-        XCTAssertEqual(canvas.head, canvas.boxes[0].textStart + 2)
+        XCTAssertEqual(canvas.head, canvas.boxes[0].start + 2)
         _ = window.send(RawTestEvent(.keyDown, in: window, key: 51, characters: "\u{7f}"))
         _ = window.send(RawTestEvent(.keyDown, in: window, key: 36, characters: "\r"))
         XCTAssertEqual(canvas.currentParagraphs().map { $0.runs.map(\.text).joined() }, ["a", ""])
@@ -64,17 +64,22 @@ final class PortableEditorTests: AppKitTestCase {
         let columns = (0 ..< 6).map { _ in ColumnSpec(width: 200) }
         let row = Row(id: BlockID("r"), cells: (0 ..< 6).map { cell("c\($0)", "Cell") })
         let (canvas, window) = host(blocks: [.table(TableBlock(id: BlockID("t"), columns: columns, rows: [row]))])
-        let table = try XCTUnwrap(canvas.boxes[0] as? TableBlockBox)
-        XCTAssertGreaterThan(table.maxScrollX, 0)
+        let table = try XCTUnwrap(canvas.boxes.first)
+        guard case .table(let border, _, let columns, _) = table.content else { return XCTFail() }
+        XCTAssertGreaterThan(table.gridWidth(columns, border), table.frame.width)
         let point = canvas.view.convert(CGPoint(x: table.frame.midX, y: table.frame.midY), to: nil)
         _ = window.send(RawTestEvent(.scroll, in: window, at: point, scroll: CGSize(width: -30, height: 2)))
-        XCTAssertEqual(table.scrollX, 30, accuracy: 0.5)
+        layout(canvas)
+        guard case .table(_, let x, _, _) = canvas.boxes[0].content else { return XCTFail() }
+        XCTAssertEqual(x, 30, accuracy: 0.5)
         _ = window.send(RawTestEvent(.scroll, in: window, at: point, scroll: CGSize(width: 0, height: -30)))
-        XCTAssertEqual(table.scrollX, 30, accuracy: 0.5)
+        layout(canvas)
+        guard case .table(_, let x, _, _) = canvas.boxes[0].content else { return XCTFail() }
+        XCTAssertEqual(x, 30, accuracy: 0.5)
     }
 
     func testOnlyAMovedCaretIsReported() {
-        let canvas = makeCanvas([para("p", "Text")]), start = canvas.boxes[0].textStart
+        let canvas = makeCanvas([para("p", "Text")]), start = canvas.boxes[0].start
         canvas.setCaret(global: start)
         var moves = 0
         canvas.onCaretMoved = { moves += 1 }
@@ -88,7 +93,7 @@ final class PortableEditorTests: AppKitTestCase {
 
     func testFormatsReachTheRunsAndUndoTakesThemBack() {
         let canvas = makeCanvas([para("p", "Bold words")])
-        canvas.selectedGlobalRange = (canvas.boxes[0].textStart, canvas.boxes[0].textStart + 4)
+        canvas.selectedGlobalRange = (canvas.boxes[0].start, canvas.boxes[0].start + 4)
         canvas.toggleBold()
         canvas.toggleItalic()
         canvas.toggleInlineCode()
@@ -96,7 +101,7 @@ final class PortableEditorTests: AppKitTestCase {
         XCTAssertEqual(first.text, "Bold")
         XCTAssertTrue(first.attributes.bold && first.attributes.italic && first.attributes.inlineCode)
         XCTAssertFalse(runs(canvas, "p")[1].attributes.bold)
-        for _ in 0 ..< 3 { canvas.undoManager?.undo() }
+        for _ in 0 ..< 3 { XCTAssertTrue(canvas.performCommand("undo:")) }
         XCTAssertEqual(runs(canvas, "p").map(\.text), ["Bold words"])
     }
 
@@ -124,7 +129,7 @@ final class PortableEditorTests: AppKitTestCase {
         emoji.emoji = EmojiRef(id: "7", instanceID: "1", altText: "a")
         let runs = [TextRun(text: "Plain "), TextRun(text: "link", attributes: linked), TextRun(text: "code", attributes: hidden), TextRun(text: "\u{FFFC}", attributes: emoji)]
         let canvas = makeCanvas([.paragraph(ParagraphBlock(id: BlockID("p"), style: .heading1, runs: runs)), .code(CodeBlock(id: BlockID("c"), language: "swift", runs: [TextRun(text: "let a = 1")]))])
-        canvas.setCaret(global: canvas.boxes[0].textStart + 2)
+        canvas.setCaret(global: canvas.boxes[0].start + 2)
         canvas.commitText("new")
         canvas.insertFormula(latex: "x^2")
         canvas.insertInlineButton(with: ButtonRef(label: [TextRun(text: "Open")], action: .disabled))
@@ -144,8 +149,8 @@ final class PortableEditorTests: AppKitTestCase {
     func testAButtonTakesTheWidthOfItsLabel() throws {
         let button = ButtonRef(label: [TextRun(text: "Open")], action: .disabled), long = ButtonRef(label: [TextRun(text: "Open the settings")], action: .disabled)
         let canvas = makeCanvas([.buttonRow(ButtonRowBlock(id: BlockID("r"), buttons: [button, long], alignment: .left))])
-        let row = try XCTUnwrap(canvas.boxes[0] as? ButtonRowBox)
-        XCTAssertGreaterThan(row.pillFrames[1].width, row.pillFrames[0].width)
-        XCTAssertGreaterThan(row.pillFrames[0].width, 14)
+        guard case .buttons(let pills, _) = try XCTUnwrap(canvas.boxes.first).content else { return XCTFail() }
+        XCTAssertGreaterThan(pills[1].width, pills[0].width)
+        XCTAssertGreaterThan(pills[0].width, 14)
     }
 }

@@ -12,10 +12,9 @@ final class CanvasTableCommandTests: AppKitTestCase {
         return canvasWithTable(table, height: 700)
     }
 
-    private func table(_ v: DocumentCanvasSession) -> TableBlockBox { v.boxes.first { $0 is TableBlockBox } as! TableBlockBox }
     private func caret(_ v: DocumentCanvasSession, row: Int, col: Int) {
-        let pos = table(v).cellTextStart(row: row, column: col)!
-        v.selectedGlobalRange = (pos, pos)
+        let cell = tables(v)[0].rows[row].cells[col]
+        v.setCaret(global: region(v, .paragraph(cell.blocks[0].id))!.globalStart)
     }
     private func assertSpans(_ v: DocumentCanvasSession) {
         XCTAssertEqual(v.documentSize, DocumentTree.documentSize(Document(blocks: v.currentBlocks())))
@@ -23,7 +22,7 @@ final class CanvasTableCommandTests: AppKitTestCase {
     private func tableModel(_ v: DocumentCanvasSession) -> TableBlock? { tables(v).first }
 
     func test_extendingAndReplacingStructuralSelection() {
-        let vs = canvas(); let t = table(vs)
+        let vs = canvas(); let t = tables(vs)[0]
         vs.selectTable(.rows(0...0), in: t, extending: false)
         vs.selectTable(.rows(1...1), in: t, extending: true)
         XCTAssertEqual(vs.tableSelection?.kind, .rows(0...1))
@@ -32,6 +31,9 @@ final class CanvasTableCommandTests: AppKitTestCase {
         vs.selectTable(.columns(1...1), in: t, extending: false)
         vs.selectTable(.columns(0...0), in: t, extending: true)
         XCTAssertEqual(vs.tableSelection?.kind, .columns(0...1))
+        vs.selectAllText()
+        XCTAssertFalse(vs.hasStructuralTableSelection)
+        XCTAssertTrue(vs.hasSelection)
     }
 
     func test_alignmentHighlightsFlagsContextClickAndOutsideNoOps() {
@@ -41,11 +43,11 @@ final class CanvasTableCommandTests: AppKitTestCase {
         let red = RGBAColor(red: 1, green: 0, blue: 0, alpha: 1)
         XCTAssertNil(v.activeTable())
         v.insertTableRowBelow(); v.deleteTableRow(); v.setTableCellBackground(red); v.toggleTableBordered(); v.toggleTableCompact()
-        XCTAssertEqual(table(v).rowCount, 2)
+        XCTAssertEqual(tableModel(v)?.rowCount, 2)
         XCTAssertNil(tableModel(v)?.rows[1].cells[1].background)
         XCTAssertEqual(tableModel(v)?.bordered, true); XCTAssertEqual(tableModel(v)?.compact, false)
 
-        let rect = table(v).cellRect(row: 1, column: 1)!
+        let rect = v.boxes.first { $0.id == BlockID("dp") }!.frame
         v.selectedGlobalRange = (top.globalStart, top.globalStart + 1)
         v.placeCaretForContextClick(at: CGPoint(x: rect.midX, y: rect.midY))
         XCTAssertNil(v.activeTable())
@@ -53,29 +55,29 @@ final class CanvasTableCommandTests: AppKitTestCase {
         v.placeCaretForContextClick(at: CGPoint(x: rect.midX, y: rect.midY))
         XCTAssertEqual(v.activeTable()?.row, 1); XCTAssertEqual(v.activeTable()?.col, 1)
 
-        let umAlign = withUndo(v) { v.setTableColumnAlignment(.right) }
+        v.setTableColumnAlignment(.right)
         v.layoutSubtreeIfNeeded()
         XCTAssertEqual(tableModel(v)?.rows[0].cells[1].horizontalAlignment, .right)
         XCTAssertEqual(tableModel(v)?.rows[0].cells[0].horizontalAlignment, .center)
-        umAlign.undo(); v.layoutSubtreeIfNeeded()
+        XCTAssertTrue(v.performCommand("undo:")); v.layoutSubtreeIfNeeded()
         XCTAssertEqual(tableModel(v)?.rows[0].cells[1].horizontalAlignment, .center)
 
-        v.selectedGlobalRange = (table(v).cellTextStart(row: 1, column: 0)!, table(v).cellTextStart(row: 1, column: 1)!)
+        v.selectedGlobalRange = (region(v, .paragraph(BlockID("cp")))!.globalStart, region(v, .paragraph(BlockID("dp")))!.globalStart)
         v.setTableColumnAlignment(.right); v.layoutSubtreeIfNeeded()
         XCTAssertEqual(tableModel(v)?.rows[0].cells.map(\.horizontalAlignment), [.right, .right])
 
-        let umBg = withUndo(v) { caret(v, row: 1, col: 1); v.setTableCellBackground(red) }
+        caret(v, row: 1, col: 1); v.setTableCellBackground(red)
         v.layoutSubtreeIfNeeded()
         XCTAssertEqual(tableModel(v)?.rows[1].cells[1].background, red)
         XCTAssertNil(tableModel(v)?.rows[1].cells[0].background)
         XCTAssertNil(tableModel(v)?.rows[0].cells[1].background)
-        umBg.undo(); v.layoutSubtreeIfNeeded()
+        XCTAssertTrue(v.performCommand("undo:")); v.layoutSubtreeIfNeeded()
         XCTAssertNil(tableModel(v)?.rows[1].cells[1].background)
 
         caret(v, row: 1, col: 1); v.setTableCellBackground(red); v.setTableCellBackground(nil)
         XCTAssertNil(tableModel(v)?.rows[1].cells[1].background)
 
-        v.selectedGlobalRange = (table(v).cellTextStart(row: 0, column: 0)!, table(v).cellTextStart(row: 1, column: 1)!)
+        v.selectedGlobalRange = (region(v, .paragraph(BlockID("ap")))!.globalStart, region(v, .paragraph(BlockID("dp")))!.globalStart)
         v.setTableCellBackground(red)
         for r in 0...1 { for c in 0...1 { XCTAssertEqual(tableModel(v)?.rows[r].cells[c].background, red) } }
 
@@ -89,13 +91,13 @@ final class CanvasTableCommandTests: AppKitTestCase {
             XCTAssertNil(rows?[0].cells[0].background)
         }
 
-        let vb = canvas(); let origHeight = table(vb).height
-        let umB = withUndo(vb) { caret(vb, row: 1, col: 0); vb.toggleTableBordered() }
+        let vb = canvas(); let origHeight = vb.boxes[1].frame.height
+        caret(vb, row: 1, col: 0); vb.toggleTableBordered()
         vb.layoutSubtreeIfNeeded()
         XCTAssertEqual(tableModel(vb)?.bordered, false); assertSpans(vb)
-        XCTAssertLessThan(table(vb).height, origHeight)
-        umB.undo(); XCTAssertEqual(tableModel(vb)?.bordered, true)
-        umB.redo(); XCTAssertEqual(tableModel(vb)?.bordered, false)
+        XCTAssertLessThan(vb.boxes[1].frame.height, origHeight)
+        XCTAssertTrue(vb.performCommand("undo:")); XCTAssertEqual(tableModel(vb)?.bordered, true)
+        XCTAssertTrue(vb.performCommand("redo:")); XCTAssertEqual(tableModel(vb)?.bordered, false)
 
         let vComp = canvas(compact: true, bordered: false)
         caret(vComp, row: 1, col: 0); vComp.toggleTableCompact()
@@ -106,8 +108,8 @@ final class CanvasTableCommandTests: AppKitTestCase {
     func test_structuralMenuFactsContextPresentationAndActions() throws {
         func menuCanvas(_ sel: TableStructuralSelection) throws -> DocumentCanvasSession {
             let c = makeCanvas([.table(.empty(rows: 4, columns: 4))], width: 500)
-            let t = try XCTUnwrap(c.boxes.first as? TableBlockBox)
-            c.setCaret(global: try XCTUnwrap(t.cellTextStart(row: 0, column: 0)))
+            let t = try XCTUnwrap(tables(c).first)
+            c.setCaret(global: try XCTUnwrap(region(c, .paragraph(t.rows[0].cells[0].blocks[0].id))).globalStart)
             c.selectTable(sel)
             return c
         }
@@ -142,7 +144,7 @@ final class CanvasTableCommandTests: AppKitTestCase {
             let t = try XCTUnwrap(c.activeTable()?.box)
             switch id {
             case "alignRight":
-                guard case .table(let m) = t.currentBlock() else { return XCTFail() }
+                let m = try XCTUnwrap(tableModel(c))
                 for row in m.rows {
                     XCTAssertEqual(row.cells[1...2].map(\.horizontalAlignment), [.right, .right])
                     XCTAssertEqual(row.cells[0].horizontalAlignment, .center)

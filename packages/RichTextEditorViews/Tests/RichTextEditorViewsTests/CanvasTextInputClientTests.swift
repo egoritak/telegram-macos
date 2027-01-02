@@ -6,22 +6,22 @@ import XCTest
 final class CanvasTextInputClientTests: AppKitTestCase {
     func test_selectedRange_tracksAnchorHead() {
         let v = twoParagraphCanvas()
-        let a = v.boxes[0].textStart + 1
-        let b = v.boxes[1].textStart + 2
+        let a = v.boxes[0].start + 1
+        let b = v.boxes[1].start + 2
         v.selectedGlobalRange = (a, b)
         XCTAssertEqual(v.view.selectedRange(), NSRange(a..<b))
     }
 
     func test_selectedRange_collapsedHasZeroLength() {
         let v = twoParagraphCanvas()
-        let p = v.boxes[0].textStart + 3
+        let p = v.boxes[0].start + 3
         v.selectedGlobalRange = (p, p)
         XCTAssertEqual(v.view.selectedRange(), NSRange(location: p, length: 0))
     }
 
     func test_attributedSubstring_returnsTextForGlobalRange() {
         let v = twoParagraphCanvas()
-        let proposed = NSRange((v.boxes[0].textStart + 4)..<(v.boxes[1].textStart + 1))
+        let proposed = NSRange((v.boxes[0].start + 4)..<(v.boxes[1].start + 1))
         var actual = NSRange()
         let s = v.view.attributedSubstring(forProposedRange: proposed, actualRange: &actual)
         XCTAssertEqual(s?.string, "aB")

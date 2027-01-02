@@ -262,7 +262,8 @@ public final class DocumentCanvasSession: DocumentEditor {
             }
             paint.append(contentsOf: root.contextualPaint(in: viewport))
             paint += [decorations.marks.paint, decorations.hints.paint]
-            if let range = markedTextState?.range {
+            if hasMarkedText() {
+                let range = markedRange
                 let segments = selectionRects(globalFrom: range.location, globalTo: NSMaxRange(range))
                 paint.append(markedInk.prepare(.init(segments: segments.map(DocumentFrame.init), viewport: DocumentFrame(viewport)),
                                                size: bounds.size, theme: documentTheme))

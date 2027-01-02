@@ -3,26 +3,8 @@ import RichTextEditorCore
 
 @available(macOS 12, *)
 extension DocumentEditor {
-    static func regionIsCode(_ ref: TextNodeRef) -> Bool {
-        switch ref {
-        case .code, .codeLanguage: return true
-        default: return false
-        }
-    }
-
-    func caretIsInCodeRegion() -> Bool {
-        guard let (region, _) = leafRegion(containingGlobal: head) else { return false }
-        return Self.regionIsCode(region.ref)
-    }
-
     public func insertEmoji(id: String, altText: String?) {
-        insertInlineAtom { typing in
-            let ref = EmojiRef(id: id, instanceID: BlockID.generate().rawValue, altText: altText)
-            var attrs = typing
-            let font = editorFont(attrs[.font]) ?? AttributedStringMapper.systemFont
-            attrs[.attachment] = EmojiTextAttachment(ref: ref, scale: mapper.emojiScale,
-                                                     renderBoost: mapper.emojiRenderBoost(forFont: font)).attribute
-            return attrs
-        }
+        let emoji = EmojiRef(id: id, instanceID: BlockID.generate().rawValue, altText: altText)
+        apply(editor?.insertAtom(CharacterAttributes(emoji: emoji, spoiler: typing?.spoiler == true), replacing: nil))
     }
 }

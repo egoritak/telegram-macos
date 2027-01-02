@@ -40,7 +40,7 @@ final class CanvasAppKitTests: AppKitTestCase {
         defer { w.orderOut(nil) }
         v.frame = w.contentView!.bounds; v.layoutSubtreeIfNeeded()
 
-        let pos = v.boxes[1].textStart + 2
+        let pos = v.boxes[1].start + 2
         let caret = v.caretRect(forGlobal: pos)
         let viewPoint = CGPoint(x: caret.midX, y: caret.midY)
         let screenPoint = w.convertPoint(toScreen: v.view.convert(viewPoint, to: nil))
@@ -53,7 +53,7 @@ final class CanvasAppKitTests: AppKitTestCase {
         defer { w.orderOut(nil) }
         v.frame = w.contentView!.bounds; v.layoutSubtreeIfNeeded()
 
-        let pos = v.boxes[0].textStart + 2
+        let pos = v.boxes[0].start + 2
         let screenRect = v.view.firstRect(forCharacterRange: NSRange(location: pos, length: 0), actualRange: nil)
         let viewRect = v.caretRect(forGlobal: pos)
         XCTAssertNotEqual(screenRect.origin, viewRect.origin)
@@ -95,13 +95,12 @@ final class CanvasAppKitTests: AppKitTestCase {
     func test_customFontFamilySurvivesStyleAndTextEdits() {
         var custom = CharacterAttributes()
         (custom.fontFamily, custom.fontSize) = ("Courier", 18)
-        let mapper = AttributedStringMapper()
         let paragraph = ParagraphBlock(id: BlockID("p"), runs: [TextRun(text: "Hello "), TextRun(text: "world", attributes: custom)])
-        let box = BlockBox(paragraph: paragraph, mapper: mapper, width: 320)
-        XCTAssertEqual(box.currentParagraph().runs.last?.attributes.fontFamily, "Courier")
-        box.style = .heading2
-        box.layout.replace(start: 0, end: 5, with: NSAttributedString(string: "Hi", attributes: mapper.attributes(for: CharacterAttributes(), style: .body)))
-        XCTAssertEqual(box.currentParagraph().runs.last?.attributes.fontFamily, "Courier")
+        let canvas = makeCanvas([.paragraph(paragraph)])
+        XCTAssertEqual(canvas.currentParagraphs()[0].runs.last?.attributes.fontFamily, "Courier")
+        canvas.setParagraphStyle(.heading2)
+        canvas.insert("Hi", replacing: NSRange(location: canvas.boxes[0].start, length: 5))
+        XCTAssertEqual(canvas.currentParagraphs()[0].runs.last?.attributes.fontFamily, "Courier")
     }
 
     func test_emojiFarOutsideTheBoundsAreHiddenOnce() {

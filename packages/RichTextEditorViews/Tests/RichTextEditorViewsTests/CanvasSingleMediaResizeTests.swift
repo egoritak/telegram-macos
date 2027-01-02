@@ -62,10 +62,10 @@ final class CanvasSingleMediaResizeTests: AppKitTestCase {
             }
             let original = try XCTUnwrap(c.mediaBlockViews["media"])
             let view = try XCTUnwrap(original.view as? ResizableMediaView)
-            let box = try XCTUnwrap(c.boxes.first as? MediaBlockBox)
+            let caption = try XCTUnwrap(region(c, .caption(BlockID("media"))))
             var removed = 0
             c.mediaBlockViewWillRemove = { _ in removed += 1 }
-            c.setCaret(global: box.textStart + 1); c.setSelectionHead(global: box.textStart + 5)
+            c.setCaret(global: caption.globalStart + 1); c.setSelectionHead(global: caption.globalStart + 5)
             let savedRange = (c.anchor, c.head)
             let widths: [CGFloat] = [320, 800, 480, 640]
             for w in widths {
@@ -83,7 +83,7 @@ final class CanvasSingleMediaResizeTests: AppKitTestCase {
             XCTAssertTrue(view.resizedWhileAttached.allSatisfy { $0 })
             XCTAssertEqual(removed, 0)
             XCTAssertTrue((c.anchor, c.head) == savedRange)
-            XCTAssertEqual(box.caption.attributedString.string, "caption")
+            XCTAssertEqual(caption.layout.attributedString.string, "caption")
         }
     }
 
@@ -96,14 +96,13 @@ final class CanvasSingleMediaResizeTests: AppKitTestCase {
         }
         let original = try XCTUnwrap(c.mediaBlockViews["media"])
         let view = try XCTUnwrap(original.view as? ResizableMediaView)
-        let box = try XCTUnwrap(c.boxes.first as? MediaBlockBox)
         let oldY = c.boxes[1].frame.minY
         providerAvailable = false
         relayout(c, width: 240)
         XCTAssertTrue(c.mediaBlockViews["media"] === original)
         XCTAssertEqual(view.frame.height, 240, accuracy: 0.01)
         XCTAssertLessThan(c.boxes[1].frame.minY, oldY)
-        XCTAssertGreaterThan(box.textOrigin.y, view.frame.maxY)
+        XCTAssertGreaterThan(try XCTUnwrap(region(c, .caption(BlockID("media")))).canvasOrigin.y, view.frame.maxY)
 
         relayout(c, width: 800)
         XCTAssertEqual(view.frame.height, 320, accuracy: 0.01)

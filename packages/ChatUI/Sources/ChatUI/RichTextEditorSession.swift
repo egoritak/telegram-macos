@@ -102,7 +102,6 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
     private let autosaveDisposable = MetaDisposable()
     private let messageDisposable = MetaDisposable()
 
-    private var initialDraft: (blocks: [RichTextOutgoingBlock], media: [String: EngineMedia])?
     private var didFocusInitial = false
     private var lastAutosavedPage: InstantPage?
     private var isConfirmingSend = false
@@ -136,7 +135,6 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         self.refused = refused
         self.fieldEdit = chat?.presentation.interfaceState.editState.flatMap { isPasted && $0.message.id == editing?.id ? $0 : nil }
         self.isPasted = isPasted
-        self.initialDraft = initialDraft
         self.lastAutosavedPage = initialDraft.flatMap { richTextInstantPage(from: $0.blocks, media: $0.media) }
         self.mediaInteraction = ChatInteraction(chatLocation: .peer(EnginePeer.Id(0)), context: context)
         self.mediaInteraction.inheritedAnalyticsContext = captured
@@ -204,15 +202,16 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         editor.onScrollToVisible = { [weak self] rect in
             self?.revealEditorCaret(rect) ?? false
         }
-        editor.document = RichTextEditorCoreDocument(blocks: [])
 
         applyTheme()
         appearanceDisposable.set((appearanceSignal |> deliverOnMainQueue).start(next: { [weak self] _ in
             self?.applyTheme()
         }))
 
-        if initialDraft == nil, let initialDocument {
-            editor.document = initialDocument
+        if let initialDraft { setDraft(initialDraft) }
+        else { editor.document = initialDocument ?? RichTextEditorCoreDocument(blocks: []) }
+        guard editor.canvas.hasOpenDocument else { return }
+        if initialDraft == nil, initialDocument != nil {
             editor.view.frame = NSRect(x: 0, y: 0, width: 380, height: 300)
             editor.view.layoutSubtreeIfNeeded()
             contentHeight = Int(ceil(editor.contentHeight))
@@ -235,8 +234,6 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
                 }))
             }
         }
-
-        if !isEditing { chat?.storePendingRichTextEditorDraft = { [weak self] in self?.storeDraftNow() } }
     }
 
     deinit {
@@ -283,7 +280,7 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         shortcutWindow = window
         guard let window else { return }
         let editor = self.editor
-        func register(_ key: KeyboardKey, _ flags: PlatformModifierFlags, _ action: @escaping (DocumentEditor) -> Void) {
+        func register(_ key: KeyboardKey, _ flags: PlatformModifierFlags, _ action: @escaping (DocumentCanvasSession) -> Void) {
             window.set(key, flags, with: editor.view, priority: .modal) { [weak editor] _ -> KeyHandlerResult in
                 guard let editor else { return .rejected }
                 editor.makeEditorFirstResponder()
@@ -297,8 +294,8 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         register(.M, [.command, .shift]) { $0.toggleInlineCode() }
         register(.X, [.command, .shift]) { $0.toggleStrikethrough() }
         register(.P, [.command, .shift]) { $0.toggleSpoiler() }
-        register(.Z, [.command]) { $0.undoManager?.undo() }
-        register(.Z, [.command, .shift]) { $0.undoManager?.redo() }
+        register(.Z, [.command]) { _ = $0.performCommand("undo:") }
+        register(.Z, [.command, .shift]) { _ = $0.performCommand("redo:") }
     }
 
     func applyTheme() {
@@ -384,11 +381,7 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
     }
 
     func handleAppear() {
-        if let initialDraft {
-            setDraft(initialDraft)
-            self.initialDraft = nil
-            publishStatus()
-        }
+        guard editor.canvas.hasOpenDocument else { return cancel(discard: false) }
         if opened == nil {
             let sent = isPasted || refused != nil ? editing : nil
             opened = sent.map { message in
@@ -402,9 +395,9 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         }
     }
 
-    private func storeDraftNow() {
+    fileprivate func storeDraftNow() {
         autosaveDisposable.set(nil)
-        guard let chat, !isEditing, !isClosed, initialDraft == nil, !contentNeedsPremium() else { return }
+        guard let chat, !isEditing, !isClosed, editor.canvas.hasOpenDocument, !contentNeedsPremium() else { return }
         let outgoing = editor.canvas.outgoingBlocks()
         let page = richTextOutgoingHasContent(outgoing) ? richTextInstantPage(from: outgoing, media: mediaFileCache.media) : nil
         guard page != lastAutosavedPage else { return }
@@ -450,6 +443,7 @@ final class EditorSession: LoomPageBackend, LoomScreenLibrary {
         }
         guard let chat, !isEditing else { return }
         chat.storePendingRichTextEditorDraft = nil
+        guard editor.canvas.hasOpenDocument else { return }
         let origin = chat.captureAnalyticsContext(inherited: analyticsContext)
         origin.withChatPresentation {
             chat.setDraft(discard ? .empty : composed, fencesCode: true, analyticsContext: origin)
@@ -853,9 +847,15 @@ func showRichTextEditor(chatInteraction chat: ChatInteraction, editing: EngineMe
         }
         let session = EditorSession(context: context, initialDocument: document, initialDraft: draft, chat: chat, editing: target,
                                     priorInput: plan["restore"] == .bool(true) ? input : nil, refused: refused, isPasted: paste, analyticsContext: origin)
-        guard LoomScreens.open("chat.rich_editor", context: context, state: ["isEditing": .bool(session.isEditing),
-            "isSecretChat": .bool(session.isSecretChat), "status": session.currentStatusValue()], native: ["session": session],
-            source: morphRegion.map { .region($0) } ?? (refused == nil ? .automatic : .region { nil })) != nil else { return }
+        guard session.editor.canvas.hasOpenDocument,
+              LoomScreens.open("chat.rich_editor", context: context, state: ["isEditing": .bool(session.isEditing),
+                "isSecretChat": .bool(session.isSecretChat), "status": session.currentStatusValue()], native: ["session": session],
+                source: morphRegion.map { .region($0) } ?? (refused == nil ? .automatic : .region { nil })) != nil else {
+            if let refused { RefusedEdits.shared.putBack(refused, as: refused.edit, in: context.engine) }
+            return
+        }
+        guard session.editor.canvas.hasOpenDocument else { return session.cancel(discard: false) }
+        if !session.isEditing { chat.storePendingRichTextEditorDraft = { [weak session] in session?.storeDraftNow() } }
         if plan["source"] == .string("draft") { chat.setRichTextDraft(nil, persist: false) }
         if plan["clear"] == .bool(true) { RichTextComposerPasteMerge.clearComposer(chat) }
     }

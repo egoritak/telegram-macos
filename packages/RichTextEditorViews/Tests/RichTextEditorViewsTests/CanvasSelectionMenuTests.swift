@@ -19,8 +19,7 @@ final class CanvasEditMenuActionTests: AppKitTestCase {
         let canvas = makeCanvas([para("p", "Hello world")])
         let first = hostInWindow(canvas)
         let start = try XCTUnwrap(canvas.allLeafRegions().first).globalStart
-        canvas.anchor = start
-        canvas.head = start + 5
+        canvas.selectedGlobalRange = (start, start + 5)
         var definitions: [(String, CGPoint, AnyObject)] = []
         var shares: [(String, CGPoint, AnyObject)] = []
         canvas.selectionActions.lookUp = { definitions.append(($0, $1, $2)) }
@@ -54,8 +53,7 @@ final class CanvasEditMenuActionTests: AppKitTestCase {
         let second = hostInWindow(canvas)
         moveContent(of: second, by: CGPoint(x: 7, y: 13))
         canvas.view.setFrameOrigin(CGPoint(x: 40, y: 60))
-        canvas.anchor = start + 11
-        canvas.head = start + 6
+        canvas.selectedGlobalRange = (start + 11, start + 6)
         try check(pick, text: "world", from: start + 6, window: second)
     }
 
@@ -67,8 +65,7 @@ final class CanvasEditMenuActionTests: AppKitTestCase {
         let start = try XCTUnwrap(canvas.allLeafRegions().first).globalStart
         canvas.selectionActions.lookUp = { _, _, _ in XCTFail("Unexpected definition") }
         canvas.selectionActions.share = { _, _, _ in XCTFail("Unexpected share") }
-        canvas.anchor = start
-        canvas.head = start + 5
+        canvas.selectedGlobalRange = (start, start + 5)
         let pick = try openMenu(canvas)
         canvas.setCaret(global: start)
         pick("lookUp")
@@ -79,8 +76,7 @@ final class CanvasEditMenuActionTests: AppKitTestCase {
         XCTAssertTrue(canvas.window === window)
         pick("lookUp")
         pick("share")
-        canvas.anchor = start
-        canvas.head = start + 5
+        canvas.selectedGlobalRange = (start, start + 5)
         canvas.view.removeFromSuperview()
         XCTAssertNil(canvas.window)
         pick("lookUp")

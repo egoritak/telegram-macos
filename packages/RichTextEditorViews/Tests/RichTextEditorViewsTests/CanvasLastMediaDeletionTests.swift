@@ -13,13 +13,13 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
                                               line: UInt = #line) throws {
         canvas.layoutSubtreeIfNeeded()
         XCTAssertEqual(canvas.boxes.count, 1, file: file, line: line)
-        let paragraph = try XCTUnwrap(canvas.boxes.first as? BlockBox, file: file, line: line)
+        let paragraph = try XCTUnwrap(canvas.currentParagraphs().first, file: file, line: line)
         XCTAssertEqual(paragraph.style, .body, file: file, line: line)
-        XCTAssertNil(paragraph.listMembership, file: file, line: line)
-        XCTAssertEqual(paragraph.textLength, 0, file: file, line: line)
-        XCTAssertEqual(canvas.anchor, paragraph.textStart, file: file, line: line)
-        XCTAssertEqual(canvas.head, paragraph.textStart, file: file, line: line)
-        XCTAssertEqual(canvas.documentSize, paragraph.nodeSize, file: file, line: line)
+        XCTAssertNil(paragraph.list, file: file, line: line)
+        XCTAssertEqual(paragraph.text.utf16.count, 0, file: file, line: line)
+        XCTAssertEqual(canvas.anchor, canvas.boxes[0].start, file: file, line: line)
+        XCTAssertEqual(canvas.head, canvas.boxes[0].start, file: file, line: line)
+        XCTAssertEqual(canvas.documentSize, canvas.boxes[0].size, file: file, line: line)
         XCTAssertEqual(canvas.leafRegion(containingGlobal: canvas.head)?.0.ref, .paragraph(paragraph.id), file: file, line: line)
         let caret = canvas.caretRect(forGlobal: canvas.head)
         XCTAssertGreaterThan(caret.height, 0, file: file, line: line)
@@ -30,24 +30,24 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
                                         file: StaticString = #filePath, line: UInt = #line) throws {
         let before = canvas.currentModelBlocks()
         let anchor = canvas.anchor, head = canvas.head
-        let undo = withUndo(canvas) { delete(canvas) }
+        delete(canvas)
         try assertEditableEmptyParagraph(canvas, file: file, line: line)
         let empty = canvas.currentModelBlocks()
-        undo.undo()
+        XCTAssertTrue(canvas.performCommand("undo:"))
         XCTAssertEqual(canvas.currentModelBlocks(), before, file: file, line: line)
         XCTAssertEqual(canvas.anchor, anchor, file: file, line: line)
         XCTAssertEqual(canvas.head, head, file: file, line: line)
-        XCTAssertFalse(undo.canUndo, file: file, line: line)
-        undo.redo()
+        XCTAssertEqual(canvas.allowsCommand(named: "undo:"), false, file: file, line: line)
+        XCTAssertTrue(canvas.performCommand("redo:"))
         XCTAssertEqual(canvas.currentModelBlocks(), empty, file: file, line: line)
         try assertEditableEmptyParagraph(canvas, file: file, line: line)
-        undo.beginUndoGrouping(); canvas.commitText("New text"); undo.endUndoGrouping()
+        canvas.commitText("New text")
         XCTAssertEqual(canvas.currentParagraphs().map(\.text), ["New text"], file: file, line: line)
-        XCTAssertEqual(canvas.head, canvas.boxes[0].textStart + 8, file: file, line: line)
-        undo.undo()
+        XCTAssertEqual(canvas.head, canvas.boxes[0].start + 8, file: file, line: line)
+        XCTAssertTrue(canvas.performCommand("undo:"))
         XCTAssertEqual(canvas.currentModelBlocks(), empty, file: file, line: line)
         try assertEditableEmptyParagraph(canvas, file: file, line: line)
-        undo.undo()
+        XCTAssertTrue(canvas.performCommand("undo:"))
         XCTAssertEqual(canvas.currentModelBlocks(), before, file: file, line: line)
         XCTAssertEqual(canvas.anchor, anchor, file: file, line: line)
         XCTAssertEqual(canvas.head, head, file: file, line: line)
@@ -60,11 +60,11 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
         try assertRemovalRoundTrip(whole) { $0.cut() }
         let typed = canvas([.core(.table(table))])
         typed.selectAllText(); typed.commitText("Hi")
-        XCTAssertEqual(typed.boxes.map { ($0 as? BlockBox)?.currentParagraph().text }, ["Hi"])
+        XCTAssertEqual(typed.currentParagraphs().map(\.text), ["Hi"])
         let cells = canvas([.core(.table(table))])
-        cells.anchor = cells.allLeafRegions()[0].globalStart; cells.head = cells.allLeafRegions()[1].globalStart + 1
+        cells.selectedGlobalRange = (cells.allLeafRegions()[0].globalStart, cells.allLeafRegions()[1].globalStart + 1)
         cells.cut()
-        XCTAssertTrue(cells.boxes.first is TableBlockBox)
+        XCTAssertTrue(cells.root.tables[cells.order[0]] != nil)
         XCTAssertEqual(cells.text(inGlobalRange: 0, cells.documentSize), "")
     }
 
@@ -73,7 +73,7 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
             let canvas = canvas([.media(MediaBlock(id: BlockID("m"), kind: kind, mediaID: "asset",
                                                    caption: [TextRun(text: "Caption", attributes: CharacterAttributes(bold: true))],
                                                    spoiler: true))])
-            canvas.setCaret(global: canvas.boxes[0].textStart + 3)
+            canvas.setCaret(global: canvas.allLeafRegions()[0].globalStart + 3)
             try assertRemovalRoundTrip(canvas) { $0.removeMediaBlock(id: BlockID("m")) }
         }
     }
@@ -82,7 +82,7 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
         for kind: MediaGroupKind in [.collage, .slideshow] {
             let canvas = canvas([.mediaGroup(MediaGroupBlock(id: BlockID("g"), kind: kind, mediaIDs: ["a", "b"],
                                                             caption: [TextRun(text: "Caption")], spoilers: [true, false]))])
-            canvas.setCaret(global: canvas.boxes[0].textStart + 2)
+            canvas.setCaret(global: canvas.allLeafRegions()[0].globalStart + 2)
             try assertRemovalRoundTrip(canvas) { $0.removeMediaBlock(id: BlockID("g")) }
         }
     }
@@ -110,7 +110,7 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
             .mediaGroup(MediaGroupBlock(id: BlockID("g"), mediaIDs: ["a", "b"]))
         ] {
             let canvas = canvas([block])
-            canvas.setCaret(global: canvas.boxes[0].textStart)
+            canvas.setCaret(global: canvas.allLeafRegions()[0].globalStart)
             try assertRemovalRoundTrip(canvas) { $0.performDeleteBackward() }
         }
     }
@@ -123,14 +123,14 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
             ]
             blocks.insert(.media(MediaBlock(id: BlockID("m"), kind: .file, mediaID: "asset")), at: index)
             let canvas = canvas(blocks)
-            let remaining = canvas.boxes.enumerated().filter { $0.offset != index }.map(\.element)
-            let expected = remaining.map { $0.currentModelBlock() }
+            let remaining = canvas.allLeafRegions().filter { if case .paragraph = $0.ref { return true }; return false }
+            blocks.remove(at: index)
             canvas.removeMediaBlock(id: BlockID("m"))
-            XCTAssertEqual(canvas.currentModelBlocks(), expected)
+            XCTAssertEqual(canvas.currentModelBlocks(), blocks)
             XCTAssertEqual(canvas.boxes.count, 2)
-            XCTAssertTrue(canvas.boxes[0] === remaining[0])
-            XCTAssertTrue(canvas.boxes[1] === remaining[1])
-            let caret = index > 0 ? remaining[index - 1].textStart + remaining[index - 1].textLength : remaining[0].textStart
+            XCTAssertTrue(canvas.allLeafRegions()[0].layout === remaining[0].layout)
+            XCTAssertTrue(canvas.allLeafRegions()[1].layout === remaining[1].layout)
+            let caret = index > 0 ? remaining[index - 1].globalStart + remaining[index - 1].length : canvas.boxes[0].start
             XCTAssertEqual(canvas.anchor, caret)
             XCTAssertEqual(canvas.head, caret)
         }
@@ -139,7 +139,7 @@ final class CanvasLastMediaDeletionTests: AppKitTestCase {
     func test_emptySeedAndUnrelatedEditing_areNotNormalized() {
         let canvas = canvas([])
         canvas.removeMediaBlock(id: BlockID("missing"))
-        canvas.editing { }
+        canvas.setParagraphStyle(.body)
         XCTAssertTrue(canvas.boxes.isEmpty)
     }
 }

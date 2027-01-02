@@ -13,41 +13,40 @@ final class CanvasSpanTests: AppKitTestCase {
         XCTAssertEqual(v.documentSize, DocumentTree.documentSize(doc))
         for box in v.boxes {
             let expected = PositionResolver.globalPosition(of: .paragraph(box.id), offset: 0, in: tree)
-            XCTAssertEqual(box.textStart, expected)
+            XCTAssertEqual(box.start, expected)
         }
     }
 
     func testParagraphEditsKeepSpansAndDocumentEndInSync() throws {
         let view = canvas(["A", "👩‍💻", ""])
-        let manager = undoManager(view)
 
         func checkSpans() throws {
             let document = Document(blocks: view.currentParagraphs().map { .paragraph($0) })
             let tree = DocumentTree.build(from: document)
             XCTAssertEqual(view.documentSize, DocumentTree.documentSize(document))
             for box in view.boxes {
-                XCTAssertEqual(box.textStart, PositionResolver.globalPosition(of: .paragraph(box.id), offset: 0, in: tree))
+                XCTAssertEqual(box.start, PositionResolver.globalPosition(of: .paragraph(box.id), offset: 0, in: tree))
             }
-            let last = try XCTUnwrap(view.boxes.last)
-            XCTAssertEqual(last.textStart + last.textLength, view.documentSize - 1)
+            let last = try XCTUnwrap(view.allLeafRegions().last)
+            XCTAssertEqual(last.globalStart + last.length, view.documentSize - 1)
             XCTAssertLessThanOrEqual(view.head, view.documentSize)
         }
 
         view.moveCaretToEnd()
-        edit(manager) { view.commitText("🚉 more") }
+        view.commitText("🚉 more")
         try checkSpans()
         XCTAssertEqual(view.head, view.documentSize - 1)
 
         view.selectedGlobalRange = (view.head - 5, view.head)
-        edit(manager) { view.commitText("!") }
+        view.commitText("!")
         try checkSpans()
-        manager.undo()
+        XCTAssertTrue(view.performCommand("undo:"))
         try checkSpans()
-        manager.redo()
+        XCTAssertTrue(view.performCommand("redo:"))
         try checkSpans()
 
-        view.setCaret(global: view.boxes[1].textStart)
-        edit(manager) { view.commitText("earlier") }
+        view.setCaret(global: view.boxes[1].start)
+        view.commitText("earlier")
         try checkSpans()
     }
 
@@ -80,9 +79,9 @@ final class CanvasSpanTests: AppKitTestCase {
 
     func test_boxContainingGlobal_roundTrips() {
         let v = canvas(["One", "Two"])
-        let (box, local) = v.box(containingGlobal: 7)!
-        XCTAssertEqual(box.id, BlockID("p1"))
+        let (box, local) = v.leafRegion(containingGlobal: 7)!
+        XCTAssertEqual(box.ref, .paragraph(BlockID("p1")))
         XCTAssertEqual(local, 1)
-        XCTAssertNil(v.box(containingGlobal: 5))
+        XCTAssertNil(v.leafRegion(containingGlobal: 5))
     }
 }

@@ -25,11 +25,11 @@ final class ChatRichDraftEditorMount: ChatRichDraftMount, ChatInputRichDraftPrev
         super.init("chat.input.rich-draft", showing: "chat.rich-draft.editor", LoomHostedControl(editor.view))
     }
 
-    func currentOutgoing() -> [RichTextOutgoingBlock]? { editor.canvas.outgoingBlocks() }
+    func currentOutgoing() -> [RichTextOutgoingBlock]? { editor.canvas.hasOpenDocument ? editor.canvas.outgoingBlocks() : nil }
     func currentMedia() -> [String: EngineMedia] { mediaCache }
     func reseedEditorOnNextUpdate() { _ = screen.platformView.dispatch("requestReseed", []) }
-    func undoInline() { editor.canvas.undoManager?.undo() }
-    func redoInline() { editor.canvas.undoManager?.redo() }
+    func undoInline() { _ = editor.canvas.performCommand("undo:") }
+    func redoInline() { _ = editor.canvas.performCommand("redo:") }
 
     func update(instantPage: InstantPage, width: CGFloat, chatInteraction: ChatInteraction?, theme presentationTheme: TelegramPresentationTheme) -> CGFloat {
         self.chatInteraction = chatInteraction
@@ -46,11 +46,12 @@ final class ChatRichDraftEditorMount: ChatRichDraftMount, ChatInputRichDraftPrev
             editor.view.setFrameSize(NSSize(width: width, height: height))
         }
         let focused = screen.platformView.hostWindow?.hasFocus(in: editor.view) == true
-        if screen.platformView.dispatch("receiveDraft", [.bool(focused)]), let seed = screen.platformView.value(of: "seed")?.asString, seed != "keep" {
+        if screen.platformView.dispatch("receiveDraft", [.bool(focused)]),
+           let seed = screen.platformView.value(of: "seed")?.asString, seed != "keep",
+           seed == "reset" || richTextInstantPage(from: editor.canvas.outgoingBlocks(), media: mediaCache) != instantPage {
             let (blocks, media) = richTextOutgoing(from: instantPage)
             mediaCache = media
             editor.setOutgoingBlocks(blocks)
-            if seed == "reset" { editor.canvas.undoManager?.removeAllActions() }
             editor.canvas.moveCaretToEnd()
         }
         return relayout(width: width)

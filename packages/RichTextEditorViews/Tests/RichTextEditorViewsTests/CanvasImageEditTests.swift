@@ -6,23 +6,23 @@ import RichTextEditorCore
 final class CanvasImageEditTests: AppKitTestCase {
     private func docWithImage() -> DocumentCanvasSession {
         let v = canvas(["Above", "Below"], height: 400)
-        caret(v, v.boxes[0].textStart + 5)
+        caret(v, v.boxes[0].start + 5)
         v.insertMediaBlock(kind: .image, mediaID: "k")
         return v
     }
 
     func test_verticalNavigationAroundImage() {
         let vNav = docWithImage()
-        caret(vNav, vNav.boxes[1].textStart); XCTAssertTrue(vNav.performCommand("moveUp:"))
-        XCTAssertEqual(vNav.head, vNav.boxes[0].textStart + vNav.boxes[0].textLength)
-        caret(vNav, vNav.boxes[0].textStart); XCTAssertTrue(vNav.performCommand("moveDown:"))
-        XCTAssertEqual(vNav.head, vNav.boxes[1].textStart)
+        caret(vNav, vNav.allLeafRegions()[1].globalStart); XCTAssertTrue(vNav.performCommand("moveUp:"))
+        XCTAssertEqual(vNav.head, vNav.boxes[0].start + vNav.allLeafRegions()[0].length)
+        caret(vNav, vNav.boxes[0].start); XCTAssertTrue(vNav.performCommand("moveDown:"))
+        XCTAssertEqual(vNav.head, vNav.allLeafRegions()[1].globalStart)
 
         let vLead = canvas(["Below"], height: 400)
-        caret(vLead, vLead.boxes[0].textStart); vLead.insertMediaBlock(kind: .image, mediaID: "k")
+        caret(vLead, vLead.boxes[0].start); vLead.insertMediaBlock(kind: .image, mediaID: "k")
         XCTAssertTrue(vLead.performCommand("moveUp:"))
-        XCTAssertEqual((vLead.boxes[0] as? BlockBox)?.style, .body)
-        XCTAssertEqual((vLead.boxes[0] as? BlockBox)?.textLength, 0)
-        XCTAssertEqual(vLead.head, vLead.boxes[0].textStart)
+        XCTAssertEqual(vLead.currentParagraphs().first?.style, .body)
+        XCTAssertEqual(vLead.currentParagraphs().first?.text.utf16.count, 0)
+        XCTAssertEqual(vLead.head, vLead.boxes[0].start)
     }
 }

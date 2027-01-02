@@ -12,15 +12,13 @@ final class CanvasCrossCellEditTests: XCTestCase {
         let v = canvasWithTable()
         let (start, end) = acrossCells(v)
         XCTAssertEqual(v.text(inGlobalRange: start, end), "phaBe")
-        let um = withUndo(v) {
-            v.selectedGlobalRange = (start, end)
-            v.performDeleteBackward()
-        }
+        v.selectedGlobalRange = (start, end)
+        v.performDeleteBackward()
         XCTAssertTrue(hasTable(v))
         XCTAssertEqual(v.head, start)
         XCTAssertEqual(v.anchor, v.head)
         XCTAssertEqual(v.documentSize, DocumentTree.documentSize(Document(blocks: v.currentBlocks())))
-        assertUndo(um, in: v, (0...1).map { cellInfo(v, 0, $0)?.firstText }, from: ["Alpha", "Beta"], to: ["Al", "ta"])
+        assertUndo(in: v, (0...1).map { cellInfo(v, 0, $0)?.firstText }, from: ["Alpha", "Beta"], to: ["Al", "ta"])
 
         for action in ["type", "replace", "enter"] {
             let view = canvasWithTable(), range = acrossCells(view)

@@ -37,10 +37,10 @@ final class CanvasTextRulesTests: AppKitTestCase {
 
     func test_indentOnEmptyTrailingSoftLine_caretSitsAtIndent() {
         let (v, _) = host([ParagraphBlock(id: BlockID("a"), runs: [TextRun(text: "hello\n")])])
-        v.setCaret(global: v.boxes[0].textStart + 6)
+        v.setCaret(global: v.boxes[0].start + 6)
         v.indent()
         let after = v.caretRect(forGlobal: v.head)
-        XCTAssertEqual(after.minX, v.boxes[0].textOrigin.x + 24, accuracy: 0.5,
+        XCTAssertEqual(after.minX, v.allLeafRegions()[0].canvasOrigin.x + 24, accuracy: 0.5,
                        "the caret on the trailing soft line honors the paragraph indent")
     }
 
@@ -48,15 +48,15 @@ final class CanvasTextRulesTests: AppKitTestCase {
         let row = Row(id: BlockID("row"), cells: [cell("a", ""), cell("b", "abc")])
         let table = TableBlock(id: BlockID("t"), columns: [ColumnSpec(width: 120), ColumnSpec(width: 120)], rows: [row])
         let canvas = makeCanvas([.table(table)])
-        let initial = try XCTUnwrap(canvas.boxes.first(where: { $0 is TableBlockBox }) as? TableBlockBox)
-        let start = try XCTUnwrap(initial.cellTextStart(row: 0, column: 0))
+        let initial = try XCTUnwrap(tables(canvas).first)
+        let start = try XCTUnwrap(region(canvas, .paragraph(initial.rows[0].cells[0].blocks[0].id))).globalStart
         canvas.setCaret(global: start)
 
         for (alignment, fraction) in [(TextAlignment.center, CGFloat(0.5)), (.right, 1), (.left, 0)] {
             canvas.setTableColumnAlignment(alignment)
             canvas.layoutSubtreeIfNeeded()
-            let box = try XCTUnwrap(canvas.activeStack(at: start)?.box as? BlockBox)
-            let expected = box.textOrigin.x + box.frame.width * fraction
+            let box = try XCTUnwrap(region(canvas, .paragraph(BlockID("ap"))))
+            let expected = box.canvasOrigin.x + box.layout.flow.width * fraction
             XCTAssertTrue(abs(canvas.caretRect(forGlobal: start).minX - expected) < 0.5)
             canvas.insert("a", replacing: NSRange(location: NSNotFound, length: 0))
             canvas.layoutSubtreeIfNeeded()
@@ -67,9 +67,9 @@ final class CanvasTextRulesTests: AppKitTestCase {
 
             canvas.performDeleteBackward()
             canvas.layoutSubtreeIfNeeded()
-            XCTAssertTrue(box.length == 0)
+            XCTAssertTrue(region(canvas, box.ref)?.length == 0)
             XCTAssertTrue(abs(canvas.caretRect(forGlobal: start).minX - expected) < 0.5)
-            XCTAssertTrue(box.currentParagraph().paragraph.alignment == .natural)
+            XCTAssertTrue(canvas.root.fields[.init(id: BlockID("ap"), field: .text)]?.paragraph.alignment == .natural)
         }
     }
 
@@ -82,11 +82,11 @@ final class CanvasTextRulesTests: AppKitTestCase {
     func test_returnAtTheQuoteEndCentresTheCaret() throws {
         let quote = PullQuote(id: BlockID("q"), runs: [TextRun(text: "Quote")], author: [TextRun(text: "Ada")])
         let canvas = makeCanvas([.pullQuote(quote)], width: 400)
-        let box = try XCTUnwrap(canvas.boxes[0] as? PullQuoteBox)
-        canvas.setCaret(global: box.textStart + box.textLength)
+        let box = try XCTUnwrap(region(canvas, .pullQuote(quote.id)))
+        canvas.setCaret(global: box.globalStart + box.length)
         pressReturn(canvas)
         canvas.layoutSubtreeIfNeeded()
-        XCTAssertEqual(canvas.caretRect(forGlobal: canvas.head).minX, box.frame.midX, accuracy: 0.5)
+        XCTAssertEqual(canvas.caretRect(forGlobal: canvas.head).minX, canvas.boxes[0].frame.midX, accuracy: 0.5)
     }
 }
 

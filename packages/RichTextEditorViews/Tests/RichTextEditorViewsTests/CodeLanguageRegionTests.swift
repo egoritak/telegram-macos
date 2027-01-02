@@ -6,220 +6,217 @@ import LoomCore
 
 @available(macOS 12, *)
 final class CodeLanguageRegionTests: AppKitTestCase {
-    private func makeBox(language: String?, code: String, width: CGFloat = 300) -> CodeBlockBox {
-        let box = CodeBlockBox(code: CodeBlock(id: BlockID("c"), language: language, runs: [TextRun(text: code)]),
-                               mapper: AttributedStringMapper(), width: width)
-        box.frame = CGRect(x: 0, y: 0, width: width, height: box.height)
-        return box
-    }
-
-    private func codeBox(_ box: any CanvasBlock) -> CodeBlockBox { box as! CodeBlockBox }
-
-    private func paragraphText(_ box: any CanvasBlock) -> String {
-        (box as! BlockBox).currentParagraph().runs.map(\.text).joined()
+    private func code(_ canvas: DocumentCanvasSession) -> CodeBlock? {
+        var blocks = canvas.currentBlocks()
+        if case .blockQuote(let quote)? = blocks.first { blocks = quote.children }
+        return blocks.compactMap { if case .code(let code) = $0 { return code }; return nil }.first
     }
 
     func test_boxGeometryRegionsFontAndResolverAlignment() {
-        let box = makeBox(language: "Swift", code: "ab")
-        box.nodeStart = 0
-        XCTAssertEqual(box.nodeSize, DocumentTree.documentSize(Document(blocks: [box.currentBlock()])))
-        XCTAssertEqual(box.textLength, 2)
-        let regions = box.leafRegions()
+        let block = codeBlock("c", language: "Swift", "ab")
+        let canvas = makeCanvas([block], width: 300)
+        let box = canvas.boxes[0]
+        XCTAssertEqual(box.size, DocumentTree.documentSize(Document(blocks: [block])))
+        let regions = canvas.allLeafRegions()
         XCTAssertEqual(regions.count, 2)
-        XCTAssertEqual(regions[0].ref, .codeLanguage(BlockID("c")))
-        XCTAssertEqual(regions[0].globalStart, 1)
-        XCTAssertEqual(regions[0].length, 5)
-        XCTAssertEqual(regions[1].ref, .code(BlockID("c")))
-        XCTAssertEqual(regions[1].globalStart, box.textStart)
-        let font = LoomFont.attribute(box.languageLayout.attributedString.attribute(.font, at: 0, effectiveRange: nil))
+        let language = regions[0], text = regions[1]
+        XCTAssertEqual(text.length, 2)
+        XCTAssertEqual(language.ref, .codeLanguage(BlockID("c")))
+        XCTAssertEqual(language.globalStart, box.start + 1)
+        XCTAssertEqual(language.length, 5)
+        XCTAssertEqual(text.ref, .code(BlockID("c")))
+        XCTAssertEqual(text.globalStart, language.globalStart + language.length + 2)
+        let font = LoomFont.attribute(language.layout.attributedString.attribute(.font, at: 0, effectiveRange: nil))
         XCTAssertTrue(font?.isBold == true)
-        XCTAssertEqual(box.currentCode().language, "Swift")
-        XCTAssertNil(makeBox(language: "  ", code: "ab").currentCode().language)
+        XCTAssertEqual(code(canvas)?.language, "Swift")
+        XCTAssertNil(code(makeCanvas([codeBlock("c", language: "  ", "ab")]))?.language)
 
-        let empty = makeBox(language: nil, code: "ab")
-        XCTAssertEqual(empty.height, box.height, accuracy: 0.5)
-        XCTAssertGreaterThan(empty.languageLineExtent, CodeBlockBox.languageSpacing)
-        XCTAssertEqual(empty.textOrigin.y - empty.frame.minY, BlockBox.defaultVerticalInset + empty.languageLineExtent, accuracy: 0.01)
+        let empty = makeCanvas([codeBlock("c", language: nil, "ab")], width: 300)
+        let fields = empty.allLeafRegions()
+        let extent = fields[1].canvasOrigin.y - fields[0].canvasOrigin.y
+        XCTAssertEqual(empty.boxes[0].frame.height, box.frame.height, accuracy: 0.5)
+        XCTAssertGreaterThan(extent, BlockMetrics.shared["codeLanguage"])
+        XCTAssertEqual(fields[1].canvasOrigin.y - empty.boxes[0].frame.minY, CGFloat(RustBlockPage.metrics(pageMargin: 0).verticalInset) + extent, accuracy: 0.01)
 
-        XCTAssertLessThan(box.closestPosition(toCanvasPoint: CGPoint(x: box.languageOrigin.x + 1, y: box.languageOrigin.y + 1)), box.textStart)
-        XCTAssertGreaterThanOrEqual(box.closestPosition(toCanvasPoint: CGPoint(x: box.textOrigin.x + 1, y: box.textOrigin.y + 1)), box.textStart)
+        XCTAssertLessThan(canvas.closestGlobalPosition(to: CGPoint(x: language.canvasOrigin.x + 1, y: language.canvasOrigin.y + 1)), text.globalStart)
+        XCTAssertGreaterThanOrEqual(canvas.closestGlobalPosition(to: CGPoint(x: text.canvasOrigin.x + 1, y: text.canvasOrigin.y + 1)), text.globalStart)
 
         let doc = Document(blocks: [para("p", "before"), codeBlock("c", language: "swift", "let x = 1")])
         let v = makeCanvas(doc.blocks)
         let tree = DocumentTree.build(from: doc)
         XCTAssertEqual(v.documentSize, DocumentTree.documentSize(doc))
-        let cb = codeBox(v.boxes[1])
-        XCTAssertEqual(cb.textStart, PositionResolver.globalPosition(of: .code(BlockID("c")), offset: 0, in: tree))
-        XCTAssertEqual(cb.leafRegions()[0].globalStart, PositionResolver.globalPosition(of: .codeLanguage(BlockID("c")), offset: 0, in: tree))
-        XCTAssertNil(v.activeStack(at: cb.nodeStart + 2))
-        XCTAssertNotNil(v.activeStack(at: cb.textStart + 1))
+        let cb = v.allLeafRegions()
+        XCTAssertEqual(cb[2].globalStart, PositionResolver.globalPosition(of: .code(BlockID("c")), offset: 0, in: tree))
+        XCTAssertEqual(cb[1].globalStart, PositionResolver.globalPosition(of: .codeLanguage(BlockID("c")), offset: 0, in: tree))
+        XCTAssertEqual(v.leafRegion(containingGlobal: v.boxes[1].start + 2)?.region.ref, .codeLanguage(BlockID("c")))
+        XCTAssertEqual(v.leafRegion(containingGlobal: cb[2].globalStart + 1)?.region.ref, .code(BlockID("c")))
 
         let qv = makeCanvas([.blockQuote(BlockQuote(id: BlockID("q"), children: [para("p", "hi")]))])
-        XCTAssertNil(qv.activeStack(at: qv.boxes[0].nodeStart))
+        XCTAssertNil(qv.leafRegion(containingGlobal: qv.boxes[0].start))
     }
 
     func test_typingNewlineReturnAndAttributesInCodeAndLanguage() {
         let v = makeCanvas([codeBlock("c", language: nil, "x")])
-        v.setCaret(global: v.boxes[0].nodeStart + 1)
+        v.setCaret(global: v.boxes[0].start + 1)
         XCTAssertTrue(v.isCaretInCodeBlock())
         v.commitText("s")
-        let box = codeBox(v.boxes[0])
-        XCTAssertEqual(LoomFont.attribute(box.languageLayout.attributedString.attribute(.font, at: 0, effectiveRange: nil)),
-                       LoomFont.attribute(CodeBlockBox.languageAttributes(appearance: box.mapper.appearance)[.font]))
+        let box = v.boxes[0]
+        XCTAssertEqual(LoomFont.attribute(v.allLeafRegions()[0].layout.attributedString.attribute(.font, at: 0, effectiveRange: nil)),
+                       StyleSheet.codeLanguageFont)
         v.commitText("h")
-        XCTAssertEqual(box.currentCode().language, "sh")
-        XCTAssertEqual(box.currentCode().text, "x")
+        XCTAssertEqual(code(v)?.language, "sh")
+        XCTAssertEqual(code(v)?.text, "x")
 
-        v.setCaret(global: box.textStart + 1)
+        v.setCaret(global: v.allLeafRegions()[1].globalStart + 1)
         v.commitText("z"); v.commitText("\n")
-        XCTAssertEqual(box.currentCode().text, "xz\n")
-        XCTAssertEqual(box.currentCode().language, "sh")
+        XCTAssertEqual(code(v)?.text, "xz\n")
+        XCTAssertEqual(code(v)?.language, "sh")
         XCTAssertEqual(v.boxes.count, 1)
 
-        v.setCaret(global: box.nodeStart + 2)
+        v.setCaret(global: box.start + 2)
         v.insertNewline()
-        XCTAssertEqual(v.head, box.textStart)
-        XCTAssertEqual(box.currentCode().language, "sh")
+        XCTAssertEqual(v.head, v.allLeafRegions()[1].globalStart)
+        XCTAssertEqual(code(v)?.language, "sh")
 
-        v.setCaret(global: box.textStart)
+        v.setCaret(global: v.allLeafRegions()[1].globalStart)
         v.setCodeBlockLanguage("Swift")
         XCTAssertEqual(v.caretCodeBlockLanguage(), "Swift")
-        v.setCaret(global: box.nodeStart + 1)
+        v.setCaret(global: box.start + 1)
         v.setCodeBlockLanguage(nil)
         XCTAssertNil(v.caretCodeBlockLanguage())
-        XCTAssertNil(box.currentCode().language)
+        XCTAssertNil(code(v)?.language)
 
         let v2 = makeCanvas([para("p", "a"), codeBlock("c", language: nil, "x")])
-        let next = v2.nextTextPosition(after: v2.boxes[0].textStart + v2.boxes[0].textLength)
-        XCTAssertEqual(next, v2.boxes[1].nodeStart + 1)
-        XCTAssertLessThan(next, v2.boxes[1].textStart)
+        v2.setCaret(global: v2.boxes[0].start + v2.allLeafRegions()[0].length)
+        XCTAssertTrue(v2.performCommand("moveRight:"))
+        let next = v2.head
+        XCTAssertEqual(next, v2.boxes[1].start + 1)
+        XCTAssertLessThan(next, v2.allLeafRegions()[2].globalStart)
     }
 
     func test_backspaceReplaceToggleAndUndoInLanguage() {
         let vStep = makeCanvas([para("p", "before"), codeBlock("c", language: "swift", "let x = 1")])
-        vStep.setCaret(global: vStep.boxes[1].nodeStart + 1)
+        vStep.setCaret(global: vStep.boxes[1].start + 1)
         vStep.performDeleteBackward()
         XCTAssertEqual(vStep.boxes.count, 2)
-        XCTAssertEqual(codeBox(vStep.boxes[1]).currentCode().language, "swift")
-        XCTAssertEqual(vStep.head, vStep.boxes[0].textStart + vStep.boxes[0].textLength)
+        XCTAssertEqual(code(vStep)?.language, "swift")
+        XCTAssertEqual(vStep.head, vStep.boxes[0].start + vStep.allLeafRegions()[0].length)
 
         let vEmpty = makeCanvas([codeBlock("c", language: nil, "")])
-        vEmpty.setCaret(global: vEmpty.boxes[0].nodeStart + 1)
+        vEmpty.setCaret(global: vEmpty.boxes[0].start + 1)
         vEmpty.performDeleteBackward()
-        if case .paragraph = vEmpty.boxes[0].currentBlock() {} else { XCTFail() }
+        if case .paragraph = vEmpty.currentBlocks()[0] {} else { XCTFail() }
 
         let v = makeCanvas([codeBlock("c", language: "swift", "let x = 1")])
-        let box = codeBox(v.boxes[0])
-        v.setCaret(global: box.nodeStart + 1)
+        let box = v.boxes[0]
+        v.setCaret(global: box.start + 1)
         v.performDeleteBackward()
-        XCTAssertEqual(box.currentCode().language, "swift")
+        XCTAssertEqual(code(v)?.language, "swift")
 
-        v.setCaret(global: box.nodeStart + 6)
-        let um = withUndo(v) { v.performDeleteBackward() }
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().language, "swif")
-        um.undo()
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().language, "swift")
-
-        let b2 = codeBox(v.boxes[0])
-        v.selectedGlobalRange = (b2.nodeStart + 5, b2.nodeStart + 6)
+        v.setCaret(global: box.start + 6)
         v.performDeleteBackward()
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().language, "swif")
+        XCTAssertEqual(code(v)?.language, "swif")
+        XCTAssertTrue(v.performCommand("undo:"))
+        XCTAssertEqual(code(v)?.language, "swift")
+
+        let b2 = v.boxes[0]
+        v.selectedGlobalRange = (b2.start + 5, b2.start + 6)
+        v.performDeleteBackward()
+        XCTAssertEqual(code(v)?.language, "swif")
         XCTAssertEqual(v.selFrom, v.selTo)
 
-        v.selectedGlobalRange = (b2.nodeStart + 1, b2.nodeStart + 5)
+        v.selectedGlobalRange = (b2.start + 1, b2.start + 5)
         v.commitText("rb")
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().language, "rb")
+        XCTAssertEqual(code(v)?.language, "rb")
 
-        v.replace(globalRange: (b2.nodeStart + 1, b2.nodeStart + 3), withText: "kotlin")
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().language, "kotlin")
-        XCTAssertEqual(codeBox(v.boxes[0]).currentCode().text, "let x = 1")
+        v.replace(globalRange: (b2.start + 1, b2.start + 3), withText: "kotlin")
+        XCTAssertEqual(code(v)?.language, "kotlin")
+        XCTAssertEqual(code(v)?.text, "let x = 1")
 
-        v.setCaret(global: v.boxes[0].textStart)
+        v.setCaret(global: v.allLeafRegions()[1].globalStart)
         v.makeCodeBlock()
-        XCTAssertFalse(v.boxes.contains { if case .code = $0.currentBlock() { return true }; return false })
+        XCTAssertFalse(v.currentBlocks().contains { if case .code = $0 { return true }; return false })
 
         let vPara = makeCanvas([para("p", "let x = 1")])
-        vPara.setCaret(global: vPara.boxes[0].textStart)
+        vPara.setCaret(global: vPara.boxes[0].start)
         vPara.makeCodeBlock()
-        XCTAssertGreaterThanOrEqual(vPara.head, vPara.boxes[0].textStart)
+        XCTAssertGreaterThanOrEqual(vPara.head, vPara.allLeafRegions()[1].globalStart)
     }
 
     func test_formatsLinksAndAtomsAreInertInCodeAndLanguage() {
         let v = makeCanvas([codeBlock("c", language: "swift", "let x")])
-        let box = codeBox(v.boxes[0])
-        v.selectedGlobalRange = (box.nodeStart + 1, box.nodeStart + 6)
-        let before = NSAttributedString(attributedString: box.languageLayout.attributedString)
+        let box = v.boxes[0]
+        v.selectedGlobalRange = (box.start + 1, box.start + 6)
+        let before = NSAttributedString(attributedString: v.allLeafRegions()[0].layout.attributedString)
         v.toggleBold(); v.toggleItalic(); v.toggleUnderline(); v.toggleStrikethrough(); v.toggleSpoiler(); v.toggleInlineCode()
         v.setLink("https://example.org")
-        XCTAssertEqual(box.languageLayout.attributedString, before)
-        XCTAssertNil(box.languageLayout.attributedString.attribute(.link, at: 0, effectiveRange: nil))
+        XCTAssertEqual(v.allLeafRegions()[0].layout.attributedString, before)
+        XCTAssertNil(v.allLeafRegions()[0].layout.attributedString.attribute(.link, at: 0, effectiveRange: nil))
 
-        v.setCaret(global: box.nodeStart + 6)
+        v.setCaret(global: box.start + 6)
         v.insertEmoji(id: "1", altText: "🙂"); v.insertFormula(latex: "x^2")
-        XCTAssertEqual(box.currentCode().language, "swift")
+        XCTAssertEqual(code(v)?.language, "swift")
 
-        v.setCaret(global: box.textStart + 2)
+        v.setCaret(global: v.allLeafRegions()[1].globalStart + 2)
         v.insertEmoji(id: "1", altText: "🙂"); v.insertFormula(latex: "x^2")
-        XCTAssertEqual(box.currentCode().text, "let x")
+        XCTAssertEqual(code(v)?.text, "let x")
 
-        v.selectedGlobalRange = (box.textStart + 1, box.textStart + 3)
+        v.selectedGlobalRange = (v.allLeafRegions()[1].globalStart + 1, v.allLeafRegions()[1].globalStart + 3)
         v.insertFormula(latex: "x^2")
-        XCTAssertEqual(box.currentCode().text, "let x")
+        XCTAssertEqual(code(v)?.text, "let x")
 
         let vp = makeCanvas([para("p", "ab")])
-        vp.selectedGlobalRange = (vp.boxes[0].textStart, vp.boxes[0].textStart + 2)
+        vp.selectedGlobalRange = (vp.boxes[0].start, vp.boxes[0].start + 2)
         vp.toggleBold()
         XCTAssertTrue(runs(vp, "p").first?.attributes.bold == true)
-        vp.setCaret(global: vp.boxes[0].textStart + 1)
+        vp.setCaret(global: vp.boxes[0].start + 1)
         vp.insertEmoji(id: "1", altText: "🙂"); vp.insertFormula(latex: "x^2")
-        XCTAssertEqual(vp.boxes[0].textLayout?.attributedString.string, "a\u{FFFC}\u{FFFC}b")
+        XCTAssertEqual(vp.allLeafRegions().first?.layout.attributedString.string, "a\u{FFFC}\u{FFFC}b")
     }
 
     func test_nestedLanguageStraddleFlatteningAndMarkedText() {
         for insert in [nil, "Z"] as [String?] {
             let v = makeCanvas([.blockQuote(BlockQuote(id: BlockID("q"), children: [codeBlock("c", language: "swift", "abc")])), para("p", "after")], width: 400)
-            let quote = v.boxes[0] as! BlockQuoteBox
-            let inner = codeBox(quote.children.boxes[0])
-            let langStart = inner.nodeStart + 1
-            XCTAssertNil(v.activeStack(at: langStart))
-            XCTAssertTrue(v.owningStack(at: langStart + 3) === quote.children)
-            XCTAssertFalse(v.sameOwningStack(langStart + 3, v.boxes[1].textStart + 2))
-            v.selectedGlobalRange = (langStart + 3, v.boxes[1].textStart + 2)
+            let langStart = v.allLeafRegions()[0].globalStart, after = v.allLeafRegions()[2].globalStart
+            XCTAssertEqual(v.leafRegion(containingGlobal: langStart)?.region.ref, .codeLanguage(BlockID("c")))
+            XCTAssertEqual(v.leafRegion(containingGlobal: langStart + 3)?.region.ref, .codeLanguage(BlockID("c")))
+            XCTAssertEqual(v.leafRegion(containingGlobal: after + 2)?.region.ref, .paragraph(BlockID("p")))
+            v.selectedGlobalRange = (langStart + 3, after + 2)
             if let insert { v.commitText(insert) } else { v.performDeleteBackward() }
-            XCTAssertEqual(inner.currentCode().language, "swi" + (insert ?? ""))
-            XCTAssertEqual(inner.currentCode().text, "")
-            XCTAssertEqual(paragraphText(v.boxes[1]), "ter")
+            XCTAssertEqual(code(v)?.language, "swi" + (insert ?? ""))
+            XCTAssertEqual(code(v)?.text, "")
+            XCTAssertEqual(v.currentParagraphs().first?.text, "ter")
         }
 
         for sep in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
             let text = "x" + sep + "y"
             let flat = "x" + String(repeating: " ", count: sep.utf16.count) + "y"
             let v = makeCanvas([codeBlock("c", language: "swift", "abcd")], width: 400)
-            let box = codeBox(v.boxes[0])
-            let from = box.nodeStart + 3
+            let box = v.boxes[0]
+            let from = box.start + 3
             v.replace(globalRange: (from, from + 1), withText: text)
-            XCTAssertEqual(box.currentCode().language, "sw" + flat + "ft")
+            XCTAssertEqual(code(v)?.language, "sw" + flat + "ft")
             XCTAssertEqual(v.view.selectedRange(), NSMakeRange(from + text.utf16.count, 0))
             v.selectedGlobalRange = (from + text.utf16.count, from)
             v.commitText(text)
-            XCTAssertEqual(box.currentCode().language, "sw" + flat + "ft")
+            XCTAssertEqual(code(v)?.language, "sw" + flat + "ft")
             v.setCaret(global: from); v.commitText(text)
-            XCTAssertEqual(box.currentCode().language, "sw" + flat + flat + "ft")
-            v.replace(globalRange: (from, box.textStart + 2), withText: text)
-            XCTAssertEqual(box.currentCode().language, "sw" + flat)
-            XCTAssertEqual(box.currentCode().text, "cd")
+            XCTAssertEqual(code(v)?.language, "sw" + flat + flat + "ft")
+            v.replace(globalRange: (from, v.allLeafRegions()[1].globalStart + 2), withText: text)
+            XCTAssertEqual(code(v)?.language, "sw" + flat)
+            XCTAssertEqual(code(v)?.text, "cd")
         }
 
         let vm = makeCanvas([codeBlock("c", language: "swift", "abcd")], width: 400)
-        let bm = codeBox(vm.boxes[0])
-        let start = bm.nodeStart + 3
+        let bm = vm.boxes[0]
+        let start = bm.start + 3
         vm.setCaret(global: start)
         let marked = "x\r\n😀\u{2028}y"
         vm.view.setMarkedText(marked, selectedRange: NSMakeRange(marked.utf16.count, 0), replacementRange: NSMakeRange(NSNotFound, 0))
-        XCTAssertEqual(bm.currentCode().language, "swx  😀 yift")
+        XCTAssertEqual(code(vm)?.language, "swx  😀 yift")
         XCTAssertEqual(vm.view.markedRange(), NSMakeRange(start, marked.utf16.count))
         vm.view.insertText("z", replacementRange: NSMakeRange(NSNotFound, 0))
-        XCTAssertEqual(bm.currentCode().language, "swzift")
-        XCTAssertEqual(bm.currentCode().text, "abcd")
+        XCTAssertEqual(code(vm)?.language, "swzift")
+        XCTAssertEqual(code(vm)?.text, "abcd")
     }
 }

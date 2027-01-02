@@ -12,18 +12,20 @@ struct EditorMenuEventTests {
     @Test func menusKeepTheOriginalPlatformEvent() throws {
         guard #available(macOS 12, *) else { return }
         let canvas = makeCanvas([para("p", "Text"), .buttonRow(ButtonRowBlock(id: BlockID("row"), buttons: [button]))])
-        let row = try #require(canvas.boxes.last as? ButtonRowBox)
         let event = click
         var request: RichTextEditorMenuRequest?
         canvas.buttonEditRequested = { _, _, _ in Issue.record("Menu click started editing a button") }
         canvas.menuPresenter = { request = $0 }
-        let rect = row.menuButtonCanvasRect()
+        layout(canvas)
+        let row = try #require(canvas.boxes.last)
+        guard case .buttons(_, let buttonRect) = row.content else { Issue.record("Missing button row"); return }
+        let rect = try #require(buttonRect).offsetBy(dx: row.frame.minX, dy: row.frame.minY)
         let point = CGPoint(x: rect.midX, y: rect.midY)
         #expect(canvas.handleButtonClickIfNeeded(at: point, event: event))
         let menu = try #require(request)
         #expect(menu.event === event)
         menu.pick("center")
-        #expect(row.alignment == .center)
+        #expect(canvas.root.buttonRows[row.id]?.alignment == .center)
 
         request = nil
         canvas.contextMenuRequested = { _, _, _, input in input === event }

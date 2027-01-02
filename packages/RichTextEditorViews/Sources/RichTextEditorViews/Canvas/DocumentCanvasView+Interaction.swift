@@ -18,7 +18,7 @@ extension DocumentCanvasSession {
 
     func mouseDown(with event: PlatformInputEvent) {
         view.window?.makeFirstResponder(view)
-        selectedCollageTile = nil
+        if selectedCollageTile != nil { apply(editor?.clearBlockSelection()) }
         let p = canvasPoint(fromWindow: event.locationInWindow)
         if let end = tableResizeKnob(at: p) {
             draggingTableKnob = end

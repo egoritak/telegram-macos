@@ -37,10 +37,10 @@ final class CanvasCharacterFormatTests: AppKitTestCase {
         XCTAssertEqual(text(vs, "h") { $0.bold && $0.italic && $0.spoiler }, "ell")
 
         let vu = canvas()
-        let um = withUndo(vu) { selectParagraph(vu, "h", 0, 5); vu.toggleBold() }
+        selectParagraph(vu, "h", 0, 5); vu.toggleBold()
         XCTAssertEqual(text(vu, "h", matching: \.bold), "Hello")
         XCTAssertTrue(vu.currentCharacterFormatState().bold)
-        um.undo(); XCTAssertEqual(text(vu, "h", matching: \.bold), "")
+        XCTAssertTrue(vu.performCommand("undo:")); XCTAssertEqual(text(vu, "h", matching: \.bold), "")
         selectParagraph(vu, "h", 0, 2); vu.toggleBold()
         selectParagraph(vu, "h", 0, 5); XCTAssertFalse(vu.currentCharacterFormatState().bold)
 
@@ -56,11 +56,11 @@ final class CanvasCharacterFormatTests: AppKitTestCase {
         vt.selectedGlobalRange = (c.globalStart, c.globalStart + 3); vt.toggleBold()
         XCTAssertEqual(cellRuns(vt, 1, 0).filter { $0.attributes.bold }.map(\.text).joined(), "Ada")
 
-        let vr = canvas(); let t = vr.boxes[2] as! TableBlockBox
-        vr.setCaret(global: t.cellTextStart(row: 1, column: 0)!); vr.selectTable(.rows(1...1)); vr.toggleBold()
+        let vr = canvas()
+        vr.setCaret(global: region(vr, .paragraph(BlockID("cp")))!.globalStart); vr.selectTable(.rows(1...1)); vr.toggleBold()
         XCTAssertEqual(cellRuns(vr, 1, 0).filter { $0.attributes.bold }.map(\.text).joined(), "Ada")
         XCTAssertEqual(cellRuns(vr, 1, 1).filter { $0.attributes.bold }.map(\.text).joined(), "Eng")
-        vr.setCaret(global: t.cellTextStart(row: 0, column: 1)!); vr.selectTable(.columns(1...1)); vr.toggleItalic()
+        vr.setCaret(global: region(vr, .paragraph(BlockID("bp")))!.globalStart); vr.selectTable(.columns(1...1)); vr.toggleItalic()
         XCTAssertEqual(cellRuns(vr, 0, 1).filter { $0.attributes.italic }.map(\.text).joined(), "Role")
         XCTAssertEqual(cellRuns(vr, 1, 1).filter { $0.attributes.italic }.map(\.text).joined(), "Eng")
     }
@@ -94,6 +94,17 @@ final class CanvasCharacterFormatTests: AppKitTestCase {
         vMove.setCaret(global: hMove.globalStart); vMove.commitText("Z")
         XCTAssertEqual(text(vMove, "h", matching: \.bold), "")
 
+        for select in ["all", "word", "paragraph"] {
+            let (view, start) = canvasWith("Hello")
+            view.setCaret(global: start + 1)
+            view.toggleBold()
+            if select == "all" { view.selectAllText() }
+            else if select == "word" { view.selectWord(at: view.head) }
+            else { view.selectParagraph(at: view.head) }
+            view.commitText("X")
+            XCTAssertEqual(view.currentParagraphs().first?.runs, [TextRun(text: "X")], select)
+        }
+
         let vNotify = canvas()
         selectParagraph(vNotify, "h", 0, 5); vNotify.toggleBold()
         selectParagraph(vNotify, "h", 5, 5); vNotify.toggleBold()
@@ -107,33 +118,37 @@ final class CanvasCharacterFormatTests: AppKitTestCase {
         let pos = start + 3
         vEmoji.setCaret(global: pos)
         vEmoji.toggleBold(); vEmoji.toggleItalic()
-        let um = withUndo(vEmoji) {
-            vEmoji.view.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0))
-            vEmoji.view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        }
-        let p = try XCTUnwrap(vEmoji.boxes.first as? BlockBox).currentParagraph()
+        vEmoji.view.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0))
+        vEmoji.view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let p = try XCTUnwrap(vEmoji.currentParagraphs().first)
         XCTAssertEqual(p.text, "A😀éx")
         XCTAssertEqual(p.runs.filter { $0.attributes.bold && $0.attributes.italic }.map(\.text).joined(), "éx")
         XCTAssertEqual(vEmoji.view.selectedRange(), NSMakeRange(pos + 2, 0))
-        um.undo()
+        XCTAssertTrue(vEmoji.performCommand("undo:"))
         XCTAssertEqual(vEmoji.text(inGlobalRange: 0, vEmoji.documentSize), "A😀")
     }
 
 
     func test_paragraphStyleListAlignmentAndFormatState() {
-        let v = makeCanvas([para("a", "First"), para("b", "Second")], width: 320, height: 400)
+        var font = CharacterAttributes(bold: true)
+        font.fontFamily = "Courier"
+        font.fontSize = 11
+        let first = TextRun(text: "First", attributes: font)
+        let v = makeCanvas([.paragraph(ParagraphBlock(id: BlockID("a"), runs: [first])), para("b", "Second")], width: 320, height: 400)
         func p(_ id: String) -> ParagraphBlock? { v.currentParagraphs().first { $0.id == BlockID(id) } }
         let ra = region(v, .paragraph(BlockID("a")))!, rb = region(v, .paragraph(BlockID("b")))!
         v.setCaret(global: ra.globalStart + 1)
         XCTAssertEqual(v.currentParagraphFormatState().style, .body)
         XCTAssertEqual(v.currentParagraphFormatState().list, .none)
 
-        let um = withUndo(v) { v.setParagraphStyle(.heading1) }
+        v.setParagraphStyle(.heading1)
         XCTAssertEqual(p("a")?.style, .heading1); XCTAssertEqual(p("b")?.style, .body)
         XCTAssertEqual(v.currentParagraphFormatState().style, .heading1)
+        XCTAssertEqual(p("a")?.runs, [TextRun(text: "First", attributes: CharacterAttributes(bold: true))])
         v.selectedGlobalRange = (ra.globalStart + 1, rb.globalStart + 2)
         XCTAssertNil(v.currentParagraphFormatState().style)
-        um.undo(); XCTAssertEqual(p("a")?.style, .body)
+        XCTAssertTrue(v.performCommand("undo:")); XCTAssertEqual(p("a")?.style, .body)
+        XCTAssertEqual(p("a")?.runs, [first])
         v.selectedGlobalRange = (ra.globalStart + 1, rb.globalStart + 2)
         v.setParagraphStyle(.heading2)
         XCTAssertTrue((p("a")?.style, p("b")?.style) == (.heading2, .heading2))
@@ -146,7 +161,7 @@ final class CanvasCharacterFormatTests: AppKitTestCase {
         XCTAssertEqual(v.currentParagraphFormatState().list, .marker(.ordered))
 
         let va = makeCanvas([.paragraph(ParagraphBlock(id: BlockID("a"), paragraph: ParagraphAttributes(alignment: .center), runs: [TextRun(text: "First")]))])
-        va.setCaret(global: va.boxes[0].textStart + 1)
+        va.setCaret(global: va.boxes[0].start + 1)
         XCTAssertEqual(va.currentParagraphFormatState().alignment, .center)
     }
 }

@@ -257,7 +257,7 @@ final class SpoilerOverlayTests: AppKitTestCase {
         let initialMinY = effect.surface.frame.minY
         let updatesBefore = effect.updates
 
-        view.setCaret(global: view.boxes[0].textStart)
+        view.setCaret(global: view.boxes[0].start)
         view.insertNewline()
         view.layoutSubtreeIfNeeded()
 

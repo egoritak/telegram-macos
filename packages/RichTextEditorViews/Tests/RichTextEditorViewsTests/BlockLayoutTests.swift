@@ -115,7 +115,6 @@ final class BlockLayoutTests: AppKitTestCase {
     }
 
     func test_blockBoxCachedRunsInvalidateOnStorageAndStyleEdits() throws {
-        let mapper = AttributedStringMapper()
         var customAttrs = CharacterAttributes()
         customAttrs.italic = true
         customAttrs.fontSize = 18
@@ -125,9 +124,9 @@ final class BlockLayoutTests: AppKitTestCase {
             TextRun(text: "Hello ", attributes: boldAttrs),
             TextRun(text: "world", attributes: customAttrs)
         ])
-        let box = BlockBox(paragraph: initial, mapper: mapper, width: 320)
-        let snap1 = box.currentParagraph()
-        let snap2 = box.currentParagraph()
+        let canvas = makeCanvas([.paragraph(initial)])
+        let snap1 = canvas.currentParagraphs()[0]
+        let snap2 = canvas.currentParagraphs()[0]
         XCTAssertEqual(snap1, snap2)
         XCTAssertEqual(snap1.runs.count, 2)
         XCTAssertNil(snap1.runs[0].attributes.fontFamily)
@@ -135,13 +134,13 @@ final class BlockLayoutTests: AppKitTestCase {
         XCTAssertTrue(snap1.runs[1].attributes.italic)
         XCTAssertEqual(snap1.runs[1].attributes.fontSize, 18)
 
-        box.style = .heading2
-        let styled = box.currentParagraph()
+        canvas.setParagraphStyle(.heading2)
+        let styled = canvas.currentParagraphs()[0]
         XCTAssertEqual(styled.style, .heading2)
         XCTAssertEqual(styled.runs, snap1.runs)
 
-        box.layout.replace(start: 0, end: 5, with: NSAttributedString(string: "Hi", attributes: mapper.attributes(for: CharacterAttributes(), style: .body)))
-        let afterEdit = box.currentParagraph()
+        canvas.insert("Hi", replacing: NSRange(location: canvas.boxes[0].start, length: 5))
+        let afterEdit = canvas.currentParagraphs()[0]
         XCTAssertEqual(afterEdit.runs.map(\.text).joined(), "Hi world")
         XCTAssertEqual(afterEdit.runs.last?.attributes.italic, true)
         XCTAssertEqual(afterEdit.runs.last?.attributes.fontSize, 18)

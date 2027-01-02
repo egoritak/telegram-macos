@@ -85,31 +85,12 @@ func region(_ v: DocumentCanvasSession, _ ref: TextNodeRef) -> LeafTextRegion? {
 }
 
 @available(macOS 12, *)
-func undoManager(_ canvas: DocumentCanvasSession) -> UndoManager {
-    let manager = UndoManager()
-    manager.groupsByEvent = false
-    canvas.undoManager = manager
-    return manager
-}
-
-func edit(_ manager: UndoManager, _ body: () -> Void) {
-    manager.beginUndoGrouping()
-    body()
-    manager.endUndoGrouping()
-}
-
-@available(macOS 12, *)
-func withUndo(_ v: DocumentCanvasSession, byEvent: Bool = true, _ body: () -> Void) -> UndoManager {
-    let u = undoManager(v)
-    edit(u, body)
-    u.groupsByEvent = byEvent
-    return u
-}
-
-@available(macOS 12, *)
-func assertUndo<Value: Equatable>(_ manager: UndoManager, in canvas: DocumentCanvasSession, _ value: @autoclosure () -> Value?, from old: Value, to new: Value, file: StaticString = #filePath, line: UInt = #line) {
-    for (step, expected) in [({}, new), ({ manager.undo() }, old), ({ manager.redo() }, new)] as [(() -> Void, Value)] {
-        step()
+func assertUndo<Value: Equatable>(in canvas: DocumentCanvasSession, _ value: @autoclosure () -> Value?, from old: Value, to new: Value, file: StaticString = #filePath, line: UInt = #line) {
+    for (command, expected) in [("", new), ("undo:", old), ("redo:", new)] {
+        if !command.isEmpty {
+            XCTAssertEqual(canvas.allowsCommand(named: command), true, file: file, line: line)
+            XCTAssertTrue(canvas.performCommand(command), file: file, line: line)
+        }
         layout(canvas)
         XCTAssertEqual(value(), expected, file: file, line: line)
     }
@@ -135,7 +116,7 @@ func caret(_ v: DocumentCanvasSession, _ pos: Int) {
 @available(macOS 12, *)
 func selectParagraph(_ v: DocumentCanvasSession, _ id: String, _ lo: Int, _ hi: Int) {
     let r = v.allLeafRegions().first { $0.ref == .paragraph(BlockID(id)) }!
-    v.anchor = r.globalStart + lo; v.head = r.globalStart + hi
+    v.selectedGlobalRange = (r.globalStart + lo, r.globalStart + hi)
 }
 
 @available(macOS 12, *)
@@ -146,8 +127,7 @@ func runs(_ v: DocumentCanvasSession, _ id: String) -> [TextRun] {
 
 @available(macOS 12, *)
 func cellInfo(_ v: DocumentCanvasSession, _ row: Int, _ col: Int) -> (blocks: Int, firstText: String, runs: [TextRun])? {
-    let box = v.boxes.first { $0 is TableBlockBox }
-    guard let box = box as? TableBlockBox, case .table(let model) = box.currentBlock(),
+    guard let model = tables(v).first,
           model.rows.indices.contains(row), model.rows[row].cells.indices.contains(col) else { return nil }
     let blocks = model.rows[row].cells[col].blocks
     guard case .paragraph(let first)? = blocks.first else { return nil }
@@ -175,12 +155,6 @@ func pressReturn(_ canvas: DocumentCanvasSession, keyCode: UInt16 = 36, shift: B
 @available(macOS 12, *)
 func shownParagraph(_ attribute: Any?, _ expected: PlatformParagraph) -> PlatformParagraph? {
     (attribute as? NSObject)?.isEqual(expected.attribute) == true ? expected : nil
-}
-
-@available(macOS 12, *)
-func shownParagraph(of box: BlockBox) -> PlatformParagraph? {
-    shownParagraph(box.layout.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil),
-                   box.mapper.styleSheet.paragraphStyle(for: box.style, attributes: box.displayParagraphAttributes, list: box.listMembership))
 }
 
 @available(macOS 12, *)
@@ -214,20 +188,12 @@ func hostedControls(_ provider: @escaping (MediaControlsContext) -> TestHostView
 
 @available(macOS 12, *)
 extension DocumentCanvasSession {
-    func box(containingGlobal pos: Int) -> (box: CanvasBlock, local: Int)? {
-        for box in boxes where pos >= box.textStart && pos <= box.textStart + box.textLength { return (box, pos - box.textStart) }
-        return nil
-    }
-
     func setParagraphs(_ paragraphs: [ParagraphBlock], width: CGFloat) { setBlocks(paragraphs.map { .paragraph($0) }, width: width) }
-    func currentParagraphs() -> [ParagraphBlock] { boxes.compactMap { ($0 as? BlockBox)?.currentParagraph() } }
+    func currentParagraphs() -> [ParagraphBlock] { currentBlocks().compactMap { if case .paragraph(let p) = $0 { return p }; return nil } }
 
-    func mediaBoxesInSelection<T: CanvasBlock>(of type: T.Type) -> [T] {
-        guard selFrom != selTo else { return [] }
-        return boxes.compactMap { box in
-            guard let media = box as? T, selFrom <= media.nodeStart, media.nodeStart < selTo else { return nil }
-            return media
-        }
+    func mediaArea(_ id: BlockID) -> CGRect {
+        guard let box = boxes.first(where: { $0.id == id }), case .media(let area, _, _) = box.content else { return .zero }
+        return area.offsetBy(dx: box.frame.minX, dy: box.frame.minY)
     }
 }
 

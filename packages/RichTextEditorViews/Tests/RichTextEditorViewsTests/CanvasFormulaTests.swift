@@ -7,7 +7,7 @@ import RichTextEditorCore
 final class CanvasFormulaTests: AppKitTestCase {
     private func paragraphCanvas() -> DocumentCanvasSession {
         let v = makeCanvas([para("p")], width: 400, height: 200, host: true)
-        v.setCaret(global: v.boxes[0].textStart)
+        v.setCaret(global: v.boxes[0].start)
         return v
     }
 
@@ -46,23 +46,23 @@ final class CanvasFormulaTests: AppKitTestCase {
 
         v.commitText("ab")
         XCTAssertNil(v.currentFormula())
-        v.selectedGlobalRange = (v.boxes[0].textStart, v.boxes[0].textStart + 2)
+        v.selectedGlobalRange = (v.boxes[0].start, v.boxes[0].start + 2)
         v.insertFormula(latex: "z")
         XCTAssertEqual(formulaRuns(v).map(\.attributes.formula), ["z"])
         v.performDeleteBackward()
         XCTAssertTrue(formulaRuns(v).isEmpty)
 
         v.insertFormula(latex: "x^2"); v.commitText("abc")
-        v.setCaret(global: v.boxes[0].textStart + 4)
+        v.setCaret(global: v.boxes[0].start + 4)
         XCTAssertNil(v.currentFormula())
-        let a = v.caretRect(forGlobal: v.boxes[0].textStart), b = v.caretRect(forGlobal: v.boxes[0].textStart + 1)
+        let a = v.caretRect(forGlobal: v.boxes[0].start), b = v.caretRect(forGlobal: v.boxes[0].start + 1)
         let mid = CGPoint(x: (a.midX + b.midX) / 2, y: a.midY)
         XCTAssertTrue(v.selectFormula(atCanvasPoint: mid, near: v.closestGlobalPosition(to: mid)))
-        XCTAssertTrue((v.selFrom, v.selTo, v.currentFormula()) == (v.boxes[0].textStart, v.boxes[0].textStart + 1, "x^2"))
-        let end = v.caretRect(forGlobal: v.boxes[0].textStart + 4)
+        XCTAssertTrue((v.selFrom, v.selTo, v.currentFormula()) == (v.boxes[0].start, v.boxes[0].start + 1, "x^2"))
+        let end = v.caretRect(forGlobal: v.boxes[0].start + 4)
         let miss = CGPoint(x: end.midX + 1, y: end.midY)
         XCTAssertFalse(v.selectFormula(atCanvasPoint: miss, near: v.closestGlobalPosition(to: miss)))
-        v.setCaret(global: v.boxes[0].textStart + 4)
+        v.setCaret(global: v.boxes[0].start + 4)
         v.placeCaretForContextClick(at: mid)
         XCTAssertEqual(v.currentFormula(), "x^2")
 

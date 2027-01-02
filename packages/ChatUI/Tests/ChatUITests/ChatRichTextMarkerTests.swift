@@ -211,7 +211,7 @@ extension ChatHistoryMediaModeTests {
             session.handleAppear()
             session.editor.view.frame = NSRect(x: 0, y: 0, width: 360, height: 700)
             session.editor.view.layoutSubtreeIfNeeded()
-            for change in [{}, { canvas.insert(" more", replacing: NSRange(location: NSNotFound, length: 0)) }, { canvas.undoManager?.undo() }] as [() -> Void] {
+            for change in [{}, { canvas.insert(" more", replacing: NSRange(location: NSNotFound, length: 0)) }, { _ = canvas.performCommand("undo:") }] as [() -> Void] {
                 change()
                 modal.screen.onPublish?("close")
             }

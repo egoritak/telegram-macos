@@ -12,8 +12,11 @@ final class CanvasTableNavTests: XCTestCase {
     func test_horizontalVerticalAndSelectionGeometryInTable() {
         let v = makeCanvas([sampleTable()], height: 300)
         let rA = region(v, .paragraph(BlockID("ap")))!, rB = region(v, .paragraph(BlockID("bp")))!
-        XCTAssertEqual(v.nextTextPosition(after: rA.globalStart + rA.length), rB.globalStart)
-        XCTAssertEqual(v.prevTextPosition(before: rB.globalStart), rA.globalStart + rA.length)
+        v.setCaret(global: rA.globalStart + rA.length)
+        XCTAssertTrue(v.performCommand("moveRight:"))
+        XCTAssertEqual(v.head, rB.globalStart)
+        XCTAssertTrue(v.performCommand("moveLeft:"))
+        XCTAssertEqual(v.head, rA.globalStart + rA.length)
         XCTAssertNotNil(v.leafRegion(containingGlobal: v.verticalPosition(from: rA.globalStart + 2, down: false)))
 
         XCTAssertEqual(ref(v, at: v.closestGlobalPosition(to: CGPoint(x: rB.canvasOrigin.x + 2, y: rB.canvasOrigin.y + 2))), .paragraph(BlockID("bp")))
