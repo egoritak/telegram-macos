@@ -12,13 +12,11 @@ struct RustBlockWriter {
     private var body: [UInt8] = []
     private var listed: [CharacterAttributes] = []
     private var definitions: [UInt8] = []
-    private var isRefused = false
 
     static let noSizes: [UInt8] = [0, 0, 0, 0]
     var written: [UInt8] { body }
 
-    func packet(operation: UInt8, sizes: [UInt8] = noSizes) -> [UInt8]? {
-        guard !isRefused else { return nil }
+    func packet(operation: UInt8, sizes: [UInt8] = noSizes) -> [UInt8] {
         var packet = [operation]
         packet.append(littleEndian: UInt32(listed.count))
         packet += definitions
@@ -115,7 +113,7 @@ struct RustBlockWriter {
     }
 
     mutating func blocks(_ blocks: [CanvasModelBlock]) {
-        list(blocks) { writer, block in
+        list(blocks.filter { if case .core(.media) = $0 { false } else { true } }) { writer, block in
             switch block {
             case let .core(block):
                 writer.block(block)
@@ -163,7 +161,7 @@ struct RustBlockWriter {
                 writer.option(row.height) { $0.numbers($1) }
                 writer.list(row.cells) { writer, cell in
                     writer.text(cell.id.rawValue)
-                    writer.list(cell.blocks) { $0.block($1) }
+                    writer.content(cell.blocks)
                     writer.option(cell.background) { $0.color($1) }
                     writer.choice(cell.horizontalAlignment)
                     writer.choice(cell.verticalAlignment)
@@ -182,20 +180,24 @@ struct RustBlockWriter {
             runs(quote.author)
         case let .blockQuote(quote):
             bytes(4)
-            list(quote.children) { $0.block($1) }
+            content(quote.children)
             flags(quote.collapsed)
         case let .details(details):
             bytes(5)
             runs(details.title)
-            list(details.children) { $0.block($1) }
+            content(details.children)
             flags(details.expanded)
         case let .buttonRow(row):
             bytes(6)
             list(row.buttons) { $0.button($1) }
             bytes(UInt8(row.alignment.rawValue))
         case .media:
-            isRefused = true
+            break
         }
+    }
+
+    private mutating func content(_ blocks: [Block]) {
+        list(blocks.filter { if case .media = $0 { false } else { true } }) { $0.block($1) }
     }
 }
 

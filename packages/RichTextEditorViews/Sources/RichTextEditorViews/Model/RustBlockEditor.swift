@@ -50,8 +50,8 @@ final class RustBlockEditor {
     init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
         var writer = RustBlockWriter()
         writer.document(blocks, direction: direction)
-        guard let packet = writer.packet(operation: 2, sizes: []),
-              let editor = try? LoomBridgeObject(loom_editor_open(0, packet, packet.count)) else { return nil }
+        let packet = writer.packet(operation: 2, sizes: [])
+        guard let editor = try? LoomBridgeObject(loom_editor_open(0, packet, packet.count)) else { return nil }
         self.editor = editor
     }
 
@@ -129,9 +129,6 @@ final class RustBlockEditor {
     }
     func setMediaGroupKind(_ block: BlockID, _ kind: MediaGroupKind) -> Reply? {
         send(21) { $0.text(block.rawValue); $0.group(kind) }
-    }
-    func makeMediaGroup(from block: BlockID, kind: MediaGroupKind, adding mediaIDs: [String]) -> Reply? {
-        send(22) { $0.text(block.rawValue); $0.group(kind); $0.texts(mediaIDs) }
     }
     func selectCollageTile(group: BlockID, index: Int) -> Reply? { send(23) { $0.text(group.rawValue); $0.counts(index) } }
     func removeCollageTile(group: BlockID, index: Int) -> Reply? { send(24) { $0.text(group.rawValue); $0.counts(index) } }
@@ -215,12 +212,12 @@ final class RustBlockEditor {
     func endTyping() -> Reply? { send(66) }
     func clearBlockSelection() -> Reply? { send(67) }
 
-    func lay(_ packet: [UInt8]?) -> TelegramRustReader? {
-        guard let packet, let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
+    func lay(_ packet: [UInt8]) -> TelegramRustReader? {
+        guard let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
         return TelegramRustReader(bytes)
     }
 
-    private func reply(_ packet: [UInt8]?) -> Reply? {
+    private func reply(_ packet: [UInt8]) -> Reply? {
         guard var reader = lay(packet), let reply = reader.reply(&marks), reader.isAtEnd else { return nil }
         return reply
     }
