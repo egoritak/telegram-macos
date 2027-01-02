@@ -86,8 +86,8 @@ extension RustBlockPage {
     private func tablePaint(_ block: Placed, border: CGFloat, scrollX: CGFloat, columns: [(left: CGFloat, width: CGFloat)],
                             rows: [CGFloat], cells: [LoomContextPaint], theme: LoomTheme) -> [LoomContextPaint] {
         guard let table = tables[block.id] else { return cells }
-        let fills = table.backgrounds.enumerated().flatMap { row, colors in
-            colors.enumerated().compactMap { column, color in color.map { DocumentTableFrame.Cell(row: row, column: column, color: $0.hex) } }
+        let fills = table.block.rows.enumerated().flatMap { row, line in
+            line.cells.enumerated().compactMap { column, cell in cell.background.map { DocumentTableFrame.Cell(row: row, column: column, color: $0.hex) } }
         }
         var frame = DocumentTableFrame(border: border, columns: columns.map(\.width), rows: rows, cells: fills)
         let height = border + rows.reduce(0) { $0 + $1 + border }

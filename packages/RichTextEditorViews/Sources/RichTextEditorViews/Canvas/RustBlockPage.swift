@@ -60,7 +60,7 @@ final class BlockField {
 
 @available(macOS 12, *)
 struct TableDrawing {
-    let backgrounds: [[RGBAColor?]]
+    let block: TableBlock
     let under = DocumentInk<DocumentTableFrame>()
     let over = DocumentInk<DocumentTableFrame>()
 }
@@ -83,6 +83,7 @@ final class RustBlockPage {
     private var previews: [BlockID: BlockField] = [:]
     private(set) var tables: [BlockID: TableDrawing] = [:]
     private(set) var buttonRows: [BlockID: ButtonRowBlock] = [:]
+    private(set) var media: [BlockID: CanvasModelBlock] = [:]
     var pills: [BlockID: (width: CGFloat, attachments: [ButtonTextAttachment])] = [:]
     private var owned: [BlockID: [BlockID]] = [:]
     private var lineHeights: [LineKey: CGFloat] = [:]
@@ -130,10 +131,12 @@ final class RustBlockPage {
                 top = media.id
                 drop(top)
                 addCaption(media.id, media.caption, to: top)
+                self.media[top] = block
             case .mediaGroup(let group):
                 top = group.id
                 drop(top)
                 addCaption(group.id, group.caption, to: top)
+                media[top] = block
             }
         }
         for edit in reply.edits {
@@ -184,6 +187,7 @@ final class RustBlockPage {
             previews[id] = nil
             tables[id] = nil
             buttonRows[id] = nil
+            media[id] = nil
             pills[id] = nil
         }
     }
@@ -219,7 +223,7 @@ final class RustBlockPage {
             quote.children.forEach { add($0, to: top) }
         case .table(let table):
             owned[top, default: []].append(table.id)
-            tables[table.id] = TableDrawing(backgrounds: table.rows.map { $0.cells.map(\.background) })
+            tables[table.id] = TableDrawing(block: table)
             for case .paragraph(let p) in table.rows.flatMap({ $0.cells }).flatMap(\.blocks) { add(.paragraph(p), to: top) }
         case .buttonRow(let row):
             owned[top, default: []].append(row.id)
