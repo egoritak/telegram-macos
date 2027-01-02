@@ -36,10 +36,6 @@ on attachMenu(m) {
     items = attachItems(m)
 }
 
-on quoteTransform(m) {
-    items = m.phase == "before" ? prepareQuote(m) : completeQuote(m)
-}
-
 func glyphEntry(title, glyph, id) = ["title": title, "glyph": glyph, "id": id]
 func plain(title, id) = ["title": title, "id": id]
 func glyphDanger(title, glyph, id) = [...glyphEntry(title, glyph, id), "destructive": true]
@@ -140,16 +136,6 @@ export func listItems(m) = [
     glyphEntry(l10n("RichTextEditor.IncreaseIndent"), "menu_indent", "indent"),
     glyphEntry(l10n("RichTextEditor.DecreaseIndent"), "menu_outdent", "outdent")
 ]
-
-func prepareQuote(facts) =
-    facts.command == "blockQuote" ? (facts.inCodeBlock ? "codeBlock" : (facts.inPullQuote ? "pullQuote" : nil)) :
-    facts.command == "pullQuote" && facts.inCodeBlock ? "codeBlock" :
-    facts.command == "codeBlock" && facts.inPullQuote ? "pullQuote" : nil
-
-func completeQuote(facts) =
-    facts.command == "blockQuote" ? "blockQuote" :
-    facts.command == "pullQuote" ? "pullQuote" :
-    facts.command == "codeBlock" && !facts.inCodeBlock ? "codeBlock" : nil
 
 export func quoteItems(m) = [
     [...entry(l10n("TextView.Transform.Quote"), "menu_quote", "blockQuote"), "enabled": !m.inTable],

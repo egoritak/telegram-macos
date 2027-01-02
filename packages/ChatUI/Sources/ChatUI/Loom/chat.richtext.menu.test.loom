@@ -153,29 +153,6 @@ test "The quote menu offers quote, pull quote and code block, disabled in a tabl
     ])
 }
 
-test "Quote transformations preserve code and pull quote precedence at both steps" {
-    handle("quoteTransform", args: [["command": "blockQuote", "phase": "before", "inCodeBlock": true, "inPullQuote": true]])
-    expect(state("items") == "codeBlock")
-    handle("quoteTransform", args: [["command": "blockQuote", "phase": "before", "inCodeBlock": false, "inPullQuote": true]])
-    expect(state("items") == "pullQuote")
-    handle("quoteTransform", args: [["command": "blockQuote", "phase": "before", "inCodeBlock": false, "inPullQuote": false]])
-    expect(state("items") == nil)
-    handle("quoteTransform", args: [["command": "blockQuote", "phase": "after", "inCodeBlock": false, "inPullQuote": false]])
-    expect(state("items") == "blockQuote")
-    handle("quoteTransform", args: [["command": "pullQuote", "phase": "before", "inCodeBlock": true, "inPullQuote": false]])
-    expect(state("items") == "codeBlock")
-    handle("quoteTransform", args: [["command": "pullQuote", "phase": "before", "inCodeBlock": false, "inPullQuote": true]])
-    expect(state("items") == nil)
-    handle("quoteTransform", args: [["command": "pullQuote", "phase": "after", "inCodeBlock": false, "inPullQuote": false]])
-    expect(state("items") == "pullQuote")
-    handle("quoteTransform", args: [["command": "codeBlock", "phase": "before", "inCodeBlock": false, "inPullQuote": true]])
-    expect(state("items") == "pullQuote")
-    handle("quoteTransform", args: [["command": "codeBlock", "phase": "after", "inCodeBlock": false, "inPullQuote": false]])
-    expect(state("items") == "codeBlock")
-    handle("quoteTransform", args: [["command": "codeBlock", "phase": "after", "inCodeBlock": true, "inPullQuote": false]])
-    expect(state("items") == nil)
-}
-
 test "The attach menu offers media, file, location and audio, locked for a free user" {
     handle("attachMenu", args: [["premium": false, "inTable": false]])
     expect(state("items") == [

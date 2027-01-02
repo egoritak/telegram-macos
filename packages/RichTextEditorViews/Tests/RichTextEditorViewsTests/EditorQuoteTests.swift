@@ -103,6 +103,6 @@ struct EditorQuoteTests {
         }
         canvas.frame.size.width += 100
         canvas.layoutSubtreeIfNeeded()
-        #expect(marked.layout.flow.width == width + 100)
+        #expect(Double(marked.layout.flow.width) == Double(width + 100))
     }
 }

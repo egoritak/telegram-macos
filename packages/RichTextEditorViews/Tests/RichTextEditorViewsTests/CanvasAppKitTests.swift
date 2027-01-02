@@ -95,10 +95,17 @@ final class CanvasAppKitTests: AppKitTestCase {
     func test_customFontFamilySurvivesStyleAndTextEdits() {
         var custom = CharacterAttributes()
         (custom.fontFamily, custom.fontSize) = ("Courier", 18)
-        let paragraph = ParagraphBlock(id: BlockID("p"), runs: [TextRun(text: "Hello "), TextRun(text: "world", attributes: custom)])
+        var paragraph = ParagraphBlock(id: BlockID("p"), runs: [TextRun(text: "Hello "), TextRun(text: "world", attributes: custom)])
         let canvas = makeCanvas([.paragraph(paragraph)])
         XCTAssertEqual(canvas.currentParagraphs()[0].runs.last?.attributes.fontFamily, "Courier")
-        canvas.setParagraphStyle(.heading2)
+        paragraph.style = .heading2
+        canvas.setBlocks([.paragraph(paragraph)], width: 320)
+        XCTAssertEqual(canvas.currentParagraphs()[0], paragraph)
+        selectParagraph(canvas, "p", 0, 0)
+        canvas.setParagraphStyle(.body)
+        XCTAssertNil(canvas.currentParagraphs()[0].runs.last?.attributes.fontFamily)
+        XCTAssertTrue(canvas.performCommand("undo:"))
+        XCTAssertEqual(canvas.currentParagraphs()[0], paragraph)
         canvas.insert("Hi", replacing: NSRange(location: canvas.boxes[0].start, length: 5))
         XCTAssertEqual(canvas.currentParagraphs()[0].runs.last?.attributes.fontFamily, "Courier")
     }

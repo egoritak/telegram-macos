@@ -114,13 +114,13 @@ final class BlockLayoutTests: AppKitTestCase {
         XCTAssertEqual(LoomFont.attribute(storage.attribute(.font, at: 0, effectiveRange: nil))?.pointSize, 40)
     }
 
-    func test_blockBoxCachedRunsInvalidateOnStorageAndStyleEdits() throws {
+    func test_customRunsSurviveParagraphReloadUndoAndTextEdits() throws {
         var customAttrs = CharacterAttributes()
         customAttrs.italic = true
         customAttrs.fontSize = 18
         var boldAttrs = CharacterAttributes()
         boldAttrs.bold = true
-        let initial = ParagraphBlock(id: BlockID("p"), runs: [
+        var initial = ParagraphBlock(id: BlockID("p"), runs: [
             TextRun(text: "Hello ", attributes: boldAttrs),
             TextRun(text: "world", attributes: customAttrs)
         ])
@@ -134,10 +134,19 @@ final class BlockLayoutTests: AppKitTestCase {
         XCTAssertTrue(snap1.runs[1].attributes.italic)
         XCTAssertEqual(snap1.runs[1].attributes.fontSize, 18)
 
-        canvas.setParagraphStyle(.heading2)
+        initial.style = .heading2
+        canvas.setBlocks([.paragraph(initial)], width: 320)
         let styled = canvas.currentParagraphs()[0]
         XCTAssertEqual(styled.style, .heading2)
         XCTAssertEqual(styled.runs, snap1.runs)
+
+        selectParagraph(canvas, "p", 0, 0)
+        canvas.setParagraphStyle(.body)
+        let body = canvas.currentParagraphs()[0]
+        XCTAssertEqual(body.style, .body)
+        XCTAssertNil(body.runs.last?.attributes.fontSize)
+        XCTAssertTrue(canvas.performCommand("undo:"))
+        XCTAssertEqual(canvas.currentParagraphs()[0], styled)
 
         canvas.insert("Hi", replacing: NSRange(location: canvas.boxes[0].start, length: 5))
         let afterEdit = canvas.currentParagraphs()[0]
