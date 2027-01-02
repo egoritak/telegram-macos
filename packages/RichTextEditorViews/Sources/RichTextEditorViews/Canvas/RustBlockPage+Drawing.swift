@@ -102,19 +102,29 @@ extension RustBlockPage {
         return block.visibleRect(columns: columns, border: border).map { [.clipped(.rect($0), content)] } ?? content
     }
 
-    private func attachments(_ row: ButtonRowBlock, width: CGFloat) -> [ButtonTextAttachment] {
+    private func attachment(_ button: ButtonRef, width: CGFloat) -> ButtonTextAttachment {
+        let reserve = richTextButtonBadgeReserve(button), smallest = BlockMetrics.shared["buttonMinimumPadding"]
+        func fit(_ padding: CGFloat) -> ButtonTextAttachment {
+            mapper.buttonAttachment(button: button, isBlockPill: true, maxWidth: max(0, width - 2 * max(0, reserve - padding)),
+                                    horizontalPadding: padding)
+        }
+        let padding = button.isLink ? 0 : BlockMetrics.shared["buttonPadding"]
+        let first = fit(padding)
+        return first.isTruncated && smallest < padding ? fit(smallest) : first
+    }
+
+    private func attachments(_ row: ButtonRowBlock, frames: [CGRect], width: CGFloat) -> [ButtonTextAttachment] {
         if let kept = pills[row.id], kept.width == width { return kept.attachments }
-        let packed = richTextPackButtonRow(buttons: row.buttons, alignment: row.alignment, availableWidth: width,
-                                           isRTL: false, mapper: mapper)
-        pills[row.id] = (width, packed.attachments)
-        return packed.attachments
+        let made = zip(row.buttons, frames).map { attachment($0, width: row.alignment == .justify ? $1.width : width) }
+        pills[row.id] = (width, made)
+        return made
     }
 
     private func buttonPaint(_ block: Placed, pills frames: [CGRect], menu: CGRect?) -> [LoomContextPaint] {
         guard let row = buttonRows[block.id] else { return [] }
-        let reserve = menu.map { $0.width + ButtonRowBox.layout.spacing } ?? 0
+        let reserve = menu.map { $0.width + BlockMetrics.shared["buttonSpacing"] } ?? 0
         var result: [LoomContextPaint] = []
-        for (index, attachment) in attachments(row, width: max(0, block.frame.width - reserve)).enumerated() {
+        for (index, attachment) in attachments(row, frames: frames, width: max(0, block.frame.width - reserve)).enumerated() {
             guard frames.indices.contains(index), frames[index].width > 0, frames[index].height > 0 else { continue }
             let pill = frames[index].offsetBy(dx: block.frame.minX, dy: block.frame.minY)
             let radius = pill.height / 2.0
