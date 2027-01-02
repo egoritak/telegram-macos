@@ -77,7 +77,7 @@ final class CanvasRichClipboardTests: AppKitTestCase {
     }
 
     func testPasteContextEnclosesNativeHostAndPlainImports() throws {
-        for route in 0..<5 {
+        for route in 0..<6 {
             let (pb, v) = pasting([para("p", "x")])
             v.setCaret(global: v.lastRenderableGlobal())
             let fragment = [Block.paragraph(ParagraphBlock(id: BlockID("pasted"), runs: [bold("hello")]))]
@@ -94,7 +94,8 @@ final class CanvasRichClipboardTests: AppKitTestCase {
             v.hostPasteFragmentProvider = {
                 XCTAssertTrue(active)
                 hostCalls += 1
-                return route == 1 ? fragment : nil
+                if route == 5 { return [2, 0] }
+                return route == 1 ? RustBlockEditor.opening(fragment.map(CanvasModelBlock.core), direction: .auto) : nil
             }
             v.onSelectionOrFormatChange = {
                 XCTAssertTrue(active)

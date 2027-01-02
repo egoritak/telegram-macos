@@ -76,6 +76,21 @@ public final class RichTextEditorView {
 
     public var inputResponder: LoomFocusTarget { canvas.view }
 
+    public func load(opening: [UInt8]) -> Bool {
+        canvas.load(RustBlockEditor(opening: opening), width: view.bounds.width, preserveOnFailure: true)
+    }
+
+    public func opening() -> [UInt8]? { canvas.editor?.opening() }
+
+    public func selectionOpening() -> [UInt8]? {
+        guard let clip = canvas.editor?.copy(allowingMedia: true), !clip.blocks.isEmpty else { return nil }
+        return RustBlockEditor.opening(clip.blocks, direction: .auto)
+    }
+
+    public func insert(opening: [UInt8]) {
+        if let blocks = RustBlockEditor.document(opening) { canvas.paste(blocks) }
+    }
+
     public var document: Document {
         get { Document(blocks: canvas.currentBlocks()) }
         set {

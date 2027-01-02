@@ -66,7 +66,7 @@ public class DocumentEditor {
         didSet { guard oldValue != contentMargin else { return }; needsMetrics = true; needsLayout = true }
     }
 
-    public var hostPasteFragmentProvider: (() -> [Block]?)?
+    public var hostPasteFragmentProvider: (() -> [UInt8]?)?
     public var withPasteContext: ((() -> Void) -> Void)?
     public var hostPasteFallback: (() -> Void)?
 
@@ -135,7 +135,10 @@ public class DocumentEditor {
         load(RustBlockEditor(blocks: blocks, direction: .auto), width: width)
     }
 
-    func load(_ editor: RustBlockEditor?, width: CGFloat) {
+    @discardableResult
+    func load(_ editor: RustBlockEditor?, width: CGFloat, preserveOnFailure: Bool = false) -> Bool {
+        let initial = editor?.current()
+        guard !preserveOnFailure || initial != nil else { return false }
         if width > 0 { lastLayoutWidth = width }
         if self.editor != nil {
             let page = RustBlockPage(mapper: mapper)
@@ -148,7 +151,7 @@ public class DocumentEditor {
         placement = .init(height: 0, ordinals: [], blocks: [])
         documentSize = 0
         verticalGoal = nil
-        guard let editor, let initial = editor.current() else {
+        guard let editor, let initial else {
             self.editor = nil
             anchor = 0
             head = 0
@@ -162,10 +165,11 @@ public class DocumentEditor {
             }
             needsLayout = true
             onContentSizeChange?()
-            return
+            return false
         }
         self.editor = editor
         apply(initial, reporting: false)
+        return true
     }
 
     func apply(_ reply: RustBlockEditor.Reply?, reporting: Bool = true, committing: Bool = false) {

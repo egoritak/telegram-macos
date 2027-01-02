@@ -75,6 +75,89 @@ final class CanvasFacadeTests: AppKitTestCase {
         XCTAssertEqual(tm.rows[1].cells[1].horizontalAlignment, .center)
     }
 
+    func testRejectedOpeningKeepsTheCurrentDocumentSelectionAndUndo() throws {
+        let editor = makeEditor([para("p", "אבגדהו")])
+        let canvas = editor.canvas
+        let original = try XCTUnwrap(editor.opening())
+        selectParagraph(canvas, "p", 5, 1)
+        let selection = canvas.selectedGlobalRange
+        canvas.mark("ni", selecting: NSRange(location: 1, length: 1), replacing: NSRange(location: NSNotFound, length: 0))
+        let edited = try XCTUnwrap(editor.opening())
+        let marked = canvas.markedRange, composing = canvas.selection
+        XCTAssertNotEqual(edited, original)
+        for invalid in [[], [2, 0], Array(edited.dropLast())] {
+            XCTAssertFalse(editor.load(opening: invalid))
+            XCTAssertEqual(editor.opening(), edited)
+            XCTAssertEqual(canvas.markedRange, marked)
+            XCTAssertEqual(canvas.selection, composing)
+        }
+        canvas.commitText("你")
+        XCTAssertEqual(canvas.currentParagraphs().first?.text, "א你ו")
+        XCTAssertTrue(canvas.performCommand("undo:"))
+        XCTAssertEqual(editor.opening(), original)
+        XCTAssertTrue(canvas.selectedGlobalRange == selection)
+        XCTAssertEqual(canvas.allowsCommand(named: "redo:"), true)
+        XCTAssertTrue(editor.load(opening: edited))
+        XCTAssertEqual(editor.opening(), edited)
+        XCTAssertFalse(canvas.hasMarkedText())
+        XCTAssertEqual(canvas.allowsCommand(named: "undo:"), false)
+        XCTAssertEqual(canvas.allowsCommand(named: "redo:"), false)
+    }
+
+    func testOpeningPreservesUnsupportedActionsOnlyWhenEditingTheOriginal() {
+        let action = ButtonAction.unsupported(kind: "opaque", payload: "original")
+        let row = ButtonRowBlock(id: BlockID("row"), buttons: [ButtonRef(label: [TextRun(text: "Do")], action: action)])
+        let packet = RustBlockEditor.opening([.core(.buttonRow(row))], direction: .auto)
+        let copy = RichTextEditorView()
+        XCTAssertTrue(copy.load(opening: packet))
+        XCTAssertEqual(copy.canvas.root.buttonRows[row.id]?.buttons.first?.action, action)
+        for host in [false, true] {
+            let editor = makeEditor([para("p", "Body")])
+            editor.canvas.moveCaretToEnd()
+            if host {
+                editor.canvas.pasteboard = FakePasteboard()
+                editor.canvas.hostPasteFragmentProvider = { packet }
+                editor.canvas.pasteFromPasteboard()
+            } else {
+                editor.insert(opening: packet)
+            }
+            XCTAssertEqual(editor.canvas.root.buttonRows.values.first?.buttons.first?.action, .disabled)
+        }
+    }
+
+    func testSelectionKeepsMediaButExternalInsertOnlyImportsCaptions() throws {
+        let caption = [TextRun(text: "Caption")]
+        let items: [CanvasModelBlock] = [
+            .media(MediaBlock(id: BlockID("m"), kind: .image, mediaID: "foreign", caption: caption)),
+            .mediaGroup(MediaGroupBlock(id: BlockID("g"), mediaIDs: ["one", "two"], caption: caption))
+        ]
+        for item in items {
+            let source = makeEditor([para("empty")])
+            source.canvas.setModelBlocks([.core(para("a", "Start")), item, .core(para("b", "End"))], width: 320)
+            XCTAssertNil(source.selectionOpening())
+            source.selectAll()
+            let selection = try XCTUnwrap(source.selectionOpening())
+            let copy = RichTextEditorView()
+            XCTAssertTrue(copy.load(opening: selection))
+            let blocks = copy.canvas.currentModelBlocks()
+            guard blocks.count == 3 else { return XCTFail() }
+            switch blocks[1] {
+            case .media(let photo): XCTAssertEqual(photo.mediaID, "foreign")
+            case .mediaGroup(let group): XCTAssertEqual(group.mediaIDs, ["one", "two"])
+            default: XCTFail()
+            }
+            let target = makeEditor([para("target")])
+            let before = try XCTUnwrap(target.opening())
+            target.insert(opening: [2, 0])
+            XCTAssertEqual(target.opening(), before)
+            target.insert(opening: selection)
+            XCTAssertEqual(target.canvas.currentParagraphs().map(\.text).joined(), "StartCaptionEnd")
+            XCTAssertEqual(target.canvas.currentParagraphs().count, target.canvas.currentModelBlocks().count)
+            XCTAssertTrue(target.canvas.performCommand("undo:"))
+            XCTAssertEqual(target.opening(), before)
+        }
+    }
+
     func test_outgoingSnapshotsStabilityAndEquality() {
         func hosted(_ blocks: [RichTextOutgoingBlock]) -> RichTextEditorView {
             let e = RichTextEditorView(frame: CGRect(x: 0, y: 0, width: 400, height: 400))

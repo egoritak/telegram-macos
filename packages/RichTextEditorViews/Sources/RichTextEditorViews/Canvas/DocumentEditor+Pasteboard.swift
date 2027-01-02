@@ -55,8 +55,9 @@ extension DocumentEditor {
 
     private func insertContentFromPasteboard() {
         let copied = pasteboard.richFragment.flatMap { try? DocumentCodec.decode($0).blocks } ?? []
-        if let blocks = copied.isEmpty ? hostPasteFragmentProvider?() : copied, !blocks.isEmpty {
-            return insertFragment(blocks, downgradeUnsupportedActions: true)
+        if !copied.isEmpty { return paste(copied.map(CanvasModelBlock.core)) }
+        if let packet = hostPasteFragmentProvider?(), let blocks = RustBlockEditor.document(packet), !blocks.isEmpty {
+            return paste(blocks)
         }
         guard let raw = pasteboard.string else { hostPasteFallback?(); return }
         apply(editor?.pasteText(raw))
