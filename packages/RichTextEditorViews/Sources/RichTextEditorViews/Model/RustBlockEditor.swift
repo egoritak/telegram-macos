@@ -1,5 +1,8 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import RichTextEditorCore
+import TelegramRust
 
 @available(macOS 12, *)
 final class RustBlockEditor {
@@ -41,81 +44,195 @@ final class RustBlockEditor {
         let typing: CharacterAttributes?
     }
 
-    init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) { return nil }
+    private let editor: LoomBridgeObject
+    private var marks: [UInt32: CharacterAttributes] = [:]
 
-    func current() -> Reply? { nil }
-    func open(_ blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) -> Reply? { nil }
+    init?(blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) {
+        var writer = RustBlockWriter()
+        writer.document(blocks, direction: direction)
+        guard let packet = writer.packet(operation: 2, measured: false),
+              let editor = try? LoomBridgeObject(loom_editor_open(0, packet, packet.count)) else { return nil }
+        self.editor = editor
+    }
 
-    func setSelection(anchor: Int, head: Int) -> Reply? { nil }
-    func selectAll() -> Reply? { nil }
-    func selectWord(at position: Int) -> Reply? { nil }
-    func selectParagraph(at position: Int) -> Reply? { nil }
-    func move(_ movement: Movement, extending: Bool) -> Reply? { nil }
-    func moveVertically(down: Bool, place: Int, firstLine: Bool, lastLine: Bool, atEdge: Bool, extending: Bool) -> Reply? { nil }
-    func moveAlongLine(forward: Bool, extending: Bool, lineStarts: [Int]) -> Reply? { nil }
-    func delete(to movement: Movement, forward: Bool) -> Reply? { nil }
-    func tab(backwards: Bool) -> Reply? { nil }
+    func current() -> Reply? { reply(RustBlockWriter().packet(operation: 3)) }
+    func open(_ blocks: [CanvasModelBlock], direction: DocumentLayoutDirection) -> Reply? {
+        send(62) { $0.document(blocks, direction: direction) }
+    }
 
-    func commitText(_ text: String) -> Reply? { nil }
-    func commitText(_ text: String, replacing range: NSRange) -> Reply? { nil }
-    func markText(_ text: String, selected: NSRange, replacing range: NSRange?) -> Reply? { nil }
-    func unmarkText() -> Reply? { nil }
-    func discardMarkedText() -> Reply? { nil }
-    func insertNewline() -> Reply? { nil }
-    func insertReturn(leavingBlock: Bool) -> Reply? { nil }
-    func performDeleteBackward() -> Reply? { nil }
-    func performDeleteForward() -> Reply? { nil }
+    func setSelection(anchor: Int, head: Int) -> Reply? { send(0) { $0.counts(anchor, head) } }
+    func selectAll() -> Reply? { send(42) }
+    func selectWord(at position: Int) -> Reply? { send(40) { $0.counts(position) } }
+    func selectParagraph(at position: Int) -> Reply? { send(41) { $0.counts(position) } }
+    func move(_ movement: Movement, extending: Bool) -> Reply? { send(35) { $0.bytes(movement.rawValue); $0.flags(extending) } }
+    func moveVertically(down: Bool, place: Int, firstLine: Bool, lastLine: Bool, atEdge: Bool, extending: Bool) -> Reply? {
+        send(38) {
+            $0.flags(down)
+            $0.counts(place)
+            $0.flags(firstLine, lastLine, atEdge, extending)
+        }
+    }
+    func moveAlongLine(forward: Bool, extending: Bool, lineStarts: [Int]) -> Reply? {
+        send(39) {
+            $0.flags(forward, extending)
+            $0.list(lineStarts) { $0.counts($1) }
+        }
+    }
+    func delete(to movement: Movement, forward: Bool) -> Reply? { send(36) { $0.bytes(movement.rawValue); $0.flags(forward) } }
+    func tab(backwards: Bool) -> Reply? { send(37) { $0.flags(backwards) } }
 
-    func selectionTargets() -> [Target]? { nil }
-    func restyle(_ targets: [Target]) -> Reply? { nil }
-    func type(as attributes: CharacterAttributes) -> Reply? { nil }
+    func commitText(_ text: String) -> Reply? { send(1) { $0.text(text) } }
+    func commitText(_ text: String, replacing range: NSRange) -> Reply? { send(45) { $0.text(text); $0.range(range) } }
+    func markText(_ text: String, selected: NSRange, replacing range: NSRange?) -> Reply? {
+        send(range == nil ? 43 : 44) {
+            $0.text(text)
+            $0.range(selected)
+            if let range { $0.range(range) }
+        }
+    }
+    func unmarkText() -> Reply? { send(46) }
+    func discardMarkedText() -> Reply? { send(47) }
+    func insertNewline() -> Reply? { send(2) }
+    func insertReturn(leavingBlock: Bool) -> Reply? { send(3) { $0.flags(leavingBlock) } }
+    func performDeleteBackward() -> Reply? { send(4) }
+    func performDeleteForward() -> Reply? { send(5) }
 
-    func setParagraphStyle(_ style: ParagraphStyleName) -> Reply? { nil }
-    func setList(_ marker: ListMarker?) -> Reply? { nil }
-    func toggleChecklist(_ block: BlockID) -> Reply? { nil }
-    func indent() -> Reply? { nil }
-    func outdent() -> Reply? { nil }
-    func toggleCollapsed(_ block: BlockID) -> Reply? { nil }
-    func makeQuote() -> Reply? { nil }
-    func makePullQuote() -> Reply? { nil }
-    func makeCodeBlock() -> Reply? { nil }
-    func setCodeLanguage(_ language: String) -> Reply? { nil }
+    func selectionTargets() -> [Target]? { query(1, { _ in }) { reader, marks in reader.list { $0.target(marks) } } }
+    func restyle(_ targets: [Target]) -> Reply? {
+        send(6) {
+            $0.list(targets) { writer, target in
+                writer.text(target.id.rawValue)
+                writer.bytes(target.field.rawValue)
+                writer.counts(target.from, target.to)
+                writer.mark(target.attributes)
+                writer.flags(target.shownBold, target.shownItalic)
+            }
+        }
+    }
+    func type(as attributes: CharacterAttributes) -> Reply? { send(7) { $0.mark(attributes) } }
 
-    func insertMediaBlock(kind: MediaKind, mediaID: String) -> Reply? { nil }
-    func insertMediaGroup(kind: MediaGroupKind, mediaIDs: [String]) -> Reply? { nil }
-    func addToMediaGroup(_ block: BlockID, mediaIDs: [String]) -> Reply? { nil }
-    func setMediaGroupKind(_ block: BlockID, _ kind: MediaGroupKind) -> Reply? { nil }
-    func makeMediaGroup(from block: BlockID, kind: MediaGroupKind, adding mediaIDs: [String]) -> Reply? { nil }
-    func selectCollageTile(group: BlockID, index: Int) -> Reply? { nil }
-    func removeCollageTile(group: BlockID, index: Int) -> Reply? { nil }
-    func replaceMedia(_ block: BlockID, tile: Int?, mediaID: String) -> Reply? { nil }
-    func setMediaSpoiler(_ block: BlockID, tile: Int?, spoiler: Bool) -> Reply? { nil }
-    func deleteMediaBlock(_ block: BlockID) -> Reply? { nil }
+    func setParagraphStyle(_ style: ParagraphStyleName) -> Reply? { send(8) { $0.choice(style) } }
+    func setList(_ marker: ListMarker?) -> Reply? { send(9) { $0.option(marker) { $0.choice($1) } } }
+    func toggleChecklist(_ block: BlockID) -> Reply? { send(10) { $0.text(block.rawValue) } }
+    func indent() -> Reply? { send(11) }
+    func outdent() -> Reply? { send(12) }
+    func toggleCollapsed(_ block: BlockID) -> Reply? { send(13) { $0.text(block.rawValue) } }
+    func makeQuote() -> Reply? { send(14) }
+    func makePullQuote() -> Reply? { send(15) }
+    func makeCodeBlock() -> Reply? { send(16) }
+    func setCodeLanguage(_ language: String) -> Reply? { send(17) { $0.text(language) } }
 
-    func insertButtonRow(with button: ButtonRef) -> Reply? { nil }
-    func appendButton(_ button: ButtonRef, row: BlockID) -> Reply? { nil }
-    func setButtonRowAlignment(rowID: BlockID, _ alignment: ButtonRowAlignment) -> Reply? { nil }
-    func deleteButtonRow(rowID: BlockID) -> Reply? { nil }
-    func insertInlineButton(with button: ButtonRef) -> Reply? { nil }
-    func insertAtom(_ attributes: CharacterAttributes?, replacing position: Int?) -> Reply? { nil }
-    func replaceAtom(at position: Int, with attributes: CharacterAttributes?) -> Reply? { nil }
+    func insertMediaBlock(kind: MediaKind, mediaID: String) -> Reply? { send(18) { $0.media(kind); $0.text(mediaID) } }
+    func insertMediaGroup(kind: MediaGroupKind, mediaIDs: [String]) -> Reply? { send(19) { $0.group(kind); $0.texts(mediaIDs) } }
+    func addToMediaGroup(_ block: BlockID, mediaIDs: [String]) -> Reply? {
+        send(20) { $0.text(block.rawValue); $0.texts(mediaIDs) }
+    }
+    func setMediaGroupKind(_ block: BlockID, _ kind: MediaGroupKind) -> Reply? {
+        send(21) { $0.text(block.rawValue); $0.group(kind) }
+    }
+    func makeMediaGroup(from block: BlockID, kind: MediaGroupKind, adding mediaIDs: [String]) -> Reply? {
+        send(22) { $0.text(block.rawValue); $0.group(kind); $0.texts(mediaIDs) }
+    }
+    func selectCollageTile(group: BlockID, index: Int) -> Reply? { send(23) { $0.text(group.rawValue); $0.counts(index) } }
+    func removeCollageTile(group: BlockID, index: Int) -> Reply? { send(24) { $0.text(group.rawValue); $0.counts(index) } }
+    func replaceMedia(_ block: BlockID, tile: Int?, mediaID: String) -> Reply? {
+        send(25) {
+            $0.text(block.rawValue)
+            $0.option(tile) { $0.counts($1) }
+            $0.text(mediaID)
+        }
+    }
+    func setMediaSpoiler(_ block: BlockID, tile: Int?, spoiler: Bool) -> Reply? {
+        send(26) {
+            $0.text(block.rawValue)
+            $0.option(tile) { $0.counts($1) }
+            $0.flags(spoiler)
+        }
+    }
+    func deleteMediaBlock(_ block: BlockID) -> Reply? { send(27) { $0.text(block.rawValue) } }
 
-    func insertTable(rows: Int, columns: Int) -> Reply? { nil }
-    func insertRow(above: Bool) -> Reply? { nil }
-    func insertColumn(left: Bool) -> Reply? { nil }
-    func deleteRows() -> Reply? { nil }
-    func deleteColumns() -> Reply? { nil }
-    func setColumnAlignment(_ alignment: TextAlignment) -> Reply? { nil }
-    func setCellBackground(_ color: RGBAColor?) -> Reply? { nil }
-    func toggleTableBordered() -> Reply? { nil }
-    func toggleTableCompact() -> Reply? { nil }
-    func selectTable(_ table: BlockID, _ selection: TableStructuralSelection) -> Reply? { nil }
+    func insertButtonRow(with button: ButtonRef) -> Reply? { send(28) { $0.button(button) } }
+    func appendButton(_ button: ButtonRef, row: BlockID) -> Reply? { send(29) { $0.text(row.rawValue); $0.button(button) } }
+    func setButtonRowAlignment(rowID: BlockID, _ alignment: ButtonRowAlignment) -> Reply? {
+        send(30) { $0.text(rowID.rawValue); $0.bytes(UInt8(alignment.rawValue)) }
+    }
+    func deleteButtonRow(rowID: BlockID) -> Reply? { send(31) { $0.text(rowID.rawValue) } }
+    func insertInlineButton(with button: ButtonRef) -> Reply? { send(33) { $0.button(button) } }
+    func insertAtom(_ attributes: CharacterAttributes?, replacing position: Int?) -> Reply? {
+        send(32) {
+            $0.option(attributes) { $0.mark($1) }
+            $0.option(position) { $0.counts($1) }
+        }
+    }
+    func replaceAtom(at position: Int, with attributes: CharacterAttributes?) -> Reply? {
+        send(34) {
+            $0.counts(position)
+            $0.option(attributes) { $0.mark($1) }
+        }
+    }
 
-    func copy(allowingMedia: Bool) -> (text: String, blocks: [CanvasModelBlock])? { nil }
-    func cut(allowingMedia: Bool) -> Reply? { nil }
-    func paste(_ blocks: [CanvasModelBlock], presentMedia: [String]) -> Reply? { nil }
-    func pasteText(_ text: String) -> Reply? { nil }
+    func insertTable(rows: Int, columns: Int) -> Reply? { send(48) { $0.counts(rows, columns) } }
+    func insertRow(above: Bool) -> Reply? { send(49) { $0.flags(above) } }
+    func insertColumn(left: Bool) -> Reply? { send(50) { $0.flags(left) } }
+    func deleteRows() -> Reply? { send(51) }
+    func deleteColumns() -> Reply? { send(52) }
+    func setColumnAlignment(_ alignment: TextAlignment) -> Reply? { send(53) { $0.choice(alignment) } }
+    func setCellBackground(_ color: RGBAColor?) -> Reply? { send(54) { $0.option(color) { $0.color($1) } } }
+    func toggleTableBordered() -> Reply? { send(55) }
+    func toggleTableCompact() -> Reply? { send(56) }
+    func selectTable(_ table: BlockID, _ selection: TableStructuralSelection) -> Reply? {
+        send(57) {
+            $0.text(table.rawValue)
+            $0.flags(selection.isColumn)
+            $0.counts(selection.range.lowerBound, selection.range.upperBound)
+        }
+    }
 
-    func undo() -> Reply? { nil }
-    func redo() -> Reply? { nil }
+    func copy(allowingMedia: Bool) -> (text: String, blocks: [CanvasModelBlock])? {
+        query(0, { $0.flags(allowingMedia) }) { reader, marks -> (text: String, blocks: [CanvasModelBlock])?? in
+            reader.option { reader in
+                guard let text = reader.string(), let blocks = reader.blocks(marks) else { return nil }
+                return (text, blocks)
+            }
+        }.flatMap { $0 }
+    }
+    func cut(allowingMedia: Bool) -> Reply? { send(59) { $0.flags(allowingMedia) } }
+    func paste(_ blocks: [CanvasModelBlock], presentMedia: [String]) -> Reply? {
+        send(60) { $0.blocks(blocks); $0.texts(presentMedia) }
+    }
+    func pasteText(_ text: String) -> Reply? { send(61) { $0.text(text) } }
+
+    func undo() -> Reply? { send(63) }
+    func redo() -> Reply? { send(64) }
+
+    func replaceButton(row: BlockID, index: Int, with button: ButtonRef?) -> Reply? { nil }
+    func endTyping() -> Reply? { nil }
+    func clearBlockSelection() -> Reply? { nil }
+
+    private func lay(_ packet: [UInt8]?) -> TelegramRustReader? {
+        guard let packet, let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
+        return TelegramRustReader(bytes)
+    }
+
+    private func reply(_ packet: [UInt8]?) -> Reply? {
+        guard var reader = lay(packet), let reply = reader.reply(&marks), reader.isAtEnd else { return nil }
+        return reply
+    }
+
+    private func send(_ command: UInt8, _ fields: (inout RustBlockWriter) -> Void = { _ in }) -> Reply? {
+        var writer = RustBlockWriter()
+        writer.bytes(command)
+        fields(&writer)
+        return reply(writer.packet(operation: 0))
+    }
+
+    private func query<Answer>(_ kind: UInt8, _ fields: (inout RustBlockWriter) -> Void,
+                               read: (inout TelegramRustReader, [UInt32: CharacterAttributes]) -> Answer?) -> Answer? {
+        var writer = RustBlockWriter()
+        writer.bytes(kind)
+        fields(&writer)
+        guard var reader = lay(writer.packet(operation: 2)), reader.u8() == 1,
+              let answer = read(&reader, marks), reader.isAtEnd else { return nil }
+        return answer
+    }
 }

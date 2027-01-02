@@ -43,6 +43,7 @@ let products: [Product] = !hasCore ? [] : [
 let dependencies: [Package.Dependency] = !hasCore ? [] : (portableOnly ? portablePackages : nativePackages) + [
     .package(name: "PlatformServices", path: "../PlatformServices"),
     .package(name: "SwiftMath", path: "../SwiftMath"),
+    .package(name: "TelegramRust", path: "../TelegramRust"),
     .package(name: "TelegramTheme", path: "../TelegramTheme"),
     .package(name: "Loom", path: "../Loom"),
     .package(name: "LoomTelegram", path: "../LoomTelegram"),
@@ -65,6 +66,7 @@ let viewsTarget: Target = .target(
         colors,
         .product(name: "PlatformServices", package: "PlatformServices"),
         .product(name: "SwiftMath", package: "SwiftMath"),
+        .product(name: "TelegramRust", package: "TelegramRust"),
         .product(name: "ThemeInk", package: "TelegramTheme"),
         .product(name: "LoomApp", package: "Loom"),
         .product(name: "LoomCore", package: "Loom"),
