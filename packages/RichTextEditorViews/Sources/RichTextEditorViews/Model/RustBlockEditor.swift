@@ -185,6 +185,19 @@ final class RustBlockEditor {
         }
     }
 
+    func document() -> [CanvasModelBlock]? {
+        query(13, { _ in }) { reader, _ -> [CanvasModelBlock]?? in
+            guard reader.u8() == 2, let count = reader.count() else { return nil }
+            var listed: [UInt32: CharacterAttributes] = [:]
+            for number in 0 ..< count {
+                guard let mark = reader.definition(listed) else { return nil }
+                listed[UInt32(number + 1)] = mark
+            }
+            guard reader.choice(DocumentLayoutDirection.self) != nil else { return nil }
+            return reader.blocks(listed)
+        }.flatMap { $0 }
+    }
+
     func copy(allowingMedia: Bool) -> (text: String, blocks: [CanvasModelBlock])? {
         query(0, { $0.flags(allowingMedia) }) { reader, marks -> (text: String, blocks: [CanvasModelBlock])?? in
             reader.option { reader in

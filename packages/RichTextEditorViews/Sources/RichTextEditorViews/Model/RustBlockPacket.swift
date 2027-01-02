@@ -250,7 +250,7 @@ extension TelegramRustReader {
         }
     }
 
-    private mutating func definition(_ marks: [UInt32: CharacterAttributes]) -> CharacterAttributes? {
+    mutating func definition(_ marks: [UInt32: CharacterAttributes]) -> CharacterAttributes? {
         guard let flags = u8(), let family = option({ $0.string() }), let size = option({ $0.f64() }),
               let foreground = option({ $0.color() }), let highlight = option({ $0.color() }),
               let link = option({ $0.string() }), let offset = option({ $0.f64() }), let atom = u8() else { return nil }
