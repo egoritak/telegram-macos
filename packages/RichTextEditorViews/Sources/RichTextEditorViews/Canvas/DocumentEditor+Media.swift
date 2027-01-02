@@ -24,8 +24,7 @@ extension DocumentEditor {
         guard let media = boxes.first(where: { $0.id == id }) as? MediaBlockBox else { return }
         takeFocus()
         let wasSelected = soleSelectedMedia(of: MediaBlockBox.self)?.id == media.id
-        setCaret(global: media.nodeStart)
-        if !wasSelected { setSelectionHead(global: media.textStart) }
+        setSelection(from: media.nodeStart, to: wasSelected ? media.nodeStart : media.textStart)
     }
 
     func coveredBlockIDs(from: Int, to: Int) -> Set<BlockID> {
@@ -71,7 +70,6 @@ extension DocumentEditor {
         let selected = selectedCollageTile.map { $0.group == group && $0.index == index } ?? false
         selectedCollageTile = selected ? nil : (group, index)
         if let g = boxes.first(where: { $0.id == group }) as? MediaGroupBlockBox { placeCaret(g.nodeStart) }
-        needsDisplay = true
         notifySelectionChanged()
     }
 

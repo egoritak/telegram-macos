@@ -68,7 +68,7 @@ extension DocumentEditor {
 
     public var selectedGlobalRange: (Int, Int) {
         get { (anchor, head) }
-        set { setSelection(from: clampGlobal(newValue.0), to: clampGlobal(newValue.1)) }
+        set { setSelection(from: newValue.0, to: newValue.1) }
     }
 
     func firstRenderableGlobal() -> Int { snapToRenderable(0, forward: true) }
@@ -105,55 +105,46 @@ extension DocumentEditor {
         return .zero
     }
 
+    public func commitText(_ text: String) { updateTextInput(text) }
+
     public func insert(_ text: String, replacing replacementRange: NSRange) {
-        let range = textInputReplacementRange(replacementRange)
-        guard !text.isEmpty || range.length > 0 else {
-            unmark()
-            return
-        }
-        isUpdatingTextInput = true
-        defer { isUpdatingTextInput = false }
-        var original: EditSnapshot?
-        if replacementRange.location != NSNotFound || hasMarkedText() {
-            if !hasMarkedText(), anchor != range.location || head != NSMaxRange(range) {
-                breakUndoCoalescing()
-                original = (currentModelBlocks(), anchor, head)
-            }
-            anchor = range.location
-            head = NSMaxRange(range)
-        }
-        commitText(text, original: original)
-        markedTextState = nil
-        needsDisplay = true
-        notifySelectionChanged()
+        updateTextInput(text, replacing: replacementRange)
     }
 
     public func mark(_ text: String, selecting selectedRange: NSRange, replacing replacementRange: NSRange) {
         if text.isEmpty, hasMarkedText() || replacementRange.location == NSNotFound {
-            cancelMarkedText()
-            return
+            return cancelMarkedText()
         }
-        let range = textInputReplacementRange(replacementRange)
-        let attributes = markedTextState?.attributes ?? typingAttributesAtGlobal(range.location)
-        let original = markedTextState?.original ?? (blocks: currentModelBlocks(), anchor: anchor, head: head)
+        updateTextInput(text, replacing: replacementRange, selecting: selectedRange)
+    }
+
+    private func updateTextInput(_ text: String, replacing replacement: NSRange? = nil, selecting selected: NSRange? = nil) {
+        let explicit = replacement.flatMap { $0.location == NSNotFound ? nil : clampedTextInputRange($0) }
+        let range = explicit ?? markedTextState?.range ?? selection
+        let changesText = !text.isEmpty || range.length > 0
+        guard changesText || selected != nil else { return unmark() }
+        let attributes = selected == nil ? nil : markedTextState?.attributes ?? typingAttributesAtGlobal(range.location)
+        var original = markedTextState?.original
+        let movesSelection = explicit != nil && (anchor != range.location || head != NSMaxRange(range))
+        if original == nil, selected != nil || movesSelection {
+            if selected == nil { breakUndoCoalescing() }
+            original = (currentModelBlocks(), anchor, head)
+        }
         isUpdatingTextInput = true
         defer { isUpdatingTextInput = false }
-        anchor = range.location
-        head = NSMaxRange(range)
-        if !text.isEmpty || range.length > 0 {
-            commitText(text, original: original)
+        if movesSelection || selected != nil || hasMarkedText() {
+            anchor = range.location
+            head = NSMaxRange(range)
         }
-        let length = min((text as NSString).length, head)
-        if length > 0 {
+        if changesText { commitText(text, original: original) }
+        markedTextState = nil
+        if let selected, let attributes, let original, !text.isEmpty, head > 0 {
+            let length = min(text.utf16.count, head)
             let marked = NSRange(location: head - length, length: length)
             markedTextState = (marked, attributes, original)
-            let location = selectedRange.location == NSNotFound ? length : min(max(0, selectedRange.location), length)
-            anchor = marked.location + location
-            head = anchor + min(max(0, selectedRange.length), length - location)
-        } else {
-            markedTextState = nil
+            anchor = marked.location + min(max(0, selected.location), length)
+            head = anchor + min(max(0, selected.length), NSMaxRange(marked) - anchor)
         }
-        needsDisplay = true
         notifySelectionChanged()
     }
 
@@ -176,10 +167,6 @@ extension DocumentEditor {
     func hasMarkedText() -> Bool { markedTextState != nil }
     public var markedRange: NSRange { markedTextState?.range ?? NSRange(location: NSNotFound, length: 0) }
     public var selection: NSRange { NSRange(location: selFrom, length: selTo - selFrom) }
-
-    private func textInputReplacementRange(_ range: NSRange) -> NSRange {
-        clampedTextInputRange(range.location == NSNotFound ? markedTextState?.range ?? selection : range)
-    }
 
     public func substring(in proposedRange: NSRange) -> (text: NSAttributedString, range: NSRange)? {
         let range = clampedTextInputRange(proposedRange)

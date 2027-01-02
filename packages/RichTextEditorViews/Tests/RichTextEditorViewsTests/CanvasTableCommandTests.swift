@@ -32,6 +32,9 @@ final class CanvasTableCommandTests: AppKitTestCase {
         vs.selectTable(.columns(1...1), in: t, extending: false)
         vs.selectTable(.columns(0...0), in: t, extending: true)
         XCTAssertEqual(vs.tableSelection?.kind, .columns(0...1))
+        vs.selectAllText()
+        XCTAssertFalse(vs.hasStructuralTableSelection)
+        XCTAssertTrue(vs.hasSelection)
     }
 
     func test_alignmentHighlightsFlagsContextClickAndOutsideNoOps() {

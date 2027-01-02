@@ -250,18 +250,22 @@ final class CanvasMarkedTextTests: AppKitTestCase {
     }
 
     func testUndoCompositionRestoresDirectionOfReplacedSelection() {
-        let (view, start) = selected("abcdef", from: 5, to: 1)
-        let manager = withUndo(view, byEvent: false) { mark("n", in: view) }
-        mark("ni", in: view)
-        commit("你", in: view, gives: "a你f")
-        manager.undo()
-        XCTAssertEqual(text(view), "abcdef")
-        XCTAssertEqual(view.anchor, start + 5)
-        XCTAssertEqual(view.head, start + 1)
-        XCTAssertFalse(manager.canUndo)
-        manager.redo()
-        XCTAssertEqual(text(view), "a你f")
-        XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 2, length: 0))
+        for (original, expected, direct) in [("abcdef", "a你f", false), ("אבגדהו", "א你ו", true)] {
+            let (view, start) = selected(original, from: 5, to: 1)
+            let manager = withUndo(view, byEvent: false) { mark("n", in: view) }
+            mark("ni", in: view)
+            if direct { view.commitText("你") }
+            else { view.view.insertText("你", replacementRange: unspecifiedRange) }
+            assertSettled(view, expected)
+            manager.undo()
+            assertSettled(view, original)
+            XCTAssertEqual(view.anchor, start + 5)
+            XCTAssertEqual(view.head, start + 1)
+            XCTAssertFalse(manager.canUndo)
+            manager.redo()
+            assertSettled(view, expected)
+            XCTAssertEqual(view.view.selectedRange(), NSRange(location: start + 2, length: 0))
+        }
     }
 
     func testUndoDirectReplacementRestoresOriginalCaretAndSelection() {

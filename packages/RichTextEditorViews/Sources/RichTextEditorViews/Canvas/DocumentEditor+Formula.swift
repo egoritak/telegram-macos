@@ -22,7 +22,7 @@ extension DocumentEditor {
             let b = caretRect(forGlobal: atomStart + 1)
             let loX = min(a.minX, b.minX) - 2, hiX = max(a.minX, b.minX) + 2
             if p.x >= loX, p.x <= hiX, p.y >= a.minY - 2, p.y <= a.maxY + 2 {
-                applySelection(from: atomStart, to: atomStart + 1)
+                setSelection(from: atomStart, to: atomStart + 1)
                 return true
             }
         }

@@ -20,7 +20,8 @@ extension DocumentEditor {
         openUndoRun = (coalescing != .none && anchor == head) ? (coalescing, head) : nil
         recomputeDocumentHasSpoilers()
         scheduleSyntaxHighlightPass()
-        invalidateIntrinsicContentSize(); needsLayout = true; needsDisplay = true
+        invalidateIntrinsicContentSize()
+        needsLayout = true
         postAccessibilityValueChanged()
         if !isUpdatingTextInput {
             notifySelectionChanged(caretMoved: anchor != beforeAnchor || head != beforeHead)
@@ -377,10 +378,8 @@ extension DocumentEditor {
         placeCaret(anchorRegion.map { $0.region.globalStart + $0.local + (text as NSString).length } ?? clampGlobal(lo))
     }
 
-    public func commitText(_ text: String) { commitText(text, original: nil) }
-
     func commitText(_ text: String, original: EditSnapshot?) {
-        clearTableSelection()
+        tableSelection = nil
         selectedCollageTile = nil
         let kind: UndoCoalescing = text == "\n" ? .none : .typing
         let inLeaf: Bool

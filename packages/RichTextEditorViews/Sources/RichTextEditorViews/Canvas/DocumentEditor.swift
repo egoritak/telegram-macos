@@ -72,9 +72,7 @@ public class DocumentEditor {
     var selFrom: Int { min(anchor, head) }
     var selTo: Int { max(anchor, head) }
 
-    var tableSelection: (table: BlockID, kind: TableStructuralSelection)? {
-        didSet { needsDisplay = true }
-    }
+    var tableSelection: (table: BlockID, kind: TableStructuralSelection)?
     var pasteboard: TextPasteboard = PlatformPasteboardAdapter()
     lazy var tokenizer = DocumentTokenizer(canvas: self)
     public internal(set) var undoManager: UndoManager? = UndoManager()
@@ -310,11 +308,11 @@ public class DocumentEditor {
     func setSelectionHead(global pos: Int) { setSelection(from: anchor, to: pos) }
 
     func setSelection(from: Int, to: Int) {
-        clearTableSelection()
         pendingFormatToggles.removeAll()
-        anchor = from
-        head = to
-        needsDisplay = true; notifySelectionChanged()
+        tableSelection = nil
+        anchor = clampGlobal(from)
+        head = clampGlobal(to)
+        notifySelectionChanged()
     }
 
     var documentHeight: CGFloat { root.currentHeight }
@@ -324,6 +322,7 @@ public class DocumentEditor {
         if !isUpdatingTextInput {
             unmark()
         }
+        needsDisplay = true
         selectionWillBeReported()
         onSelectionOrFormatChange?()
         postAccessibilitySelectionChanged()

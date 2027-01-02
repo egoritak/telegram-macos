@@ -84,7 +84,8 @@ final class DocumentReplayTests: DrawnEditorTestCase {
             manager.beginUndoGrouping()
             canvas.view.setMarkedText("漢字かな", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
             layout(canvas)
-            let marked = try XCTUnwrap(canvas.markedTextState?.range)
+            let marked = canvas.markedRange
+            XCTAssertEqual(marked, NSRange(location: canvas.boxes[2].textStart, length: 4))
             let segment = try XCTUnwrap(canvas.selectionRects(globalFrom: marked.location, globalTo: NSMaxRange(marked)).first)
             let underline = CGRect(x: segment.minX + 2, y: segment.maxY - 1, width: segment.width - 6, height: 1)
             XCTAssertTrue(snapshot(canvas).shows(dark ? .white : .black, in: underline))

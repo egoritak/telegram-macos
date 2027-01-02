@@ -129,5 +129,6 @@ extension DocumentEditor {
         case .upper:
             tableSelection?.kind.range = range.lowerBound...max(min(index, lastIndex), range.lowerBound)
         }
+        needsDisplay = true
     }
 }
