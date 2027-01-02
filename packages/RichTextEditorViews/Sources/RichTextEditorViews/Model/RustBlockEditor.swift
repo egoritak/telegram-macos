@@ -211,6 +211,7 @@ final class RustBlockEditor {
     }
     func endTyping() -> Reply? { send(66) }
     func clearBlockSelection() -> Reply? { send(67) }
+    func delete(upTo place: Int, forward: Bool) -> Reply? { send(68) { $0.counts(place); $0.flags(forward) } }
 
     func lay(_ packet: [UInt8]) -> TelegramRustReader? {
         guard let bytes = try? editor.use({ loom_editor_lay($0, packet, packet.count) }).bytes() else { return nil }
